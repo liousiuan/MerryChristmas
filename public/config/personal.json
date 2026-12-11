@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "theme": "starry",
+  "recipient": "亲爱的你",
+  "sender": "",
+  "date": "",
+  "blessing": "愿你在每个漫长的冬夜，都有一盏为你留着的灯。",
+  "heartText": "把这一整片星光，送给你。",
+  "gift": {
+    "type": "globe",
+    "trigger": "heart",
+    "title": "给你的冬日星光",
+    "media": "",
+    "letter": "把这个冬夜装进一枚小小的雪球。\n每当你轻轻摇晃，雪就会重新落下。\n愿下一场雪落下的时候，我们还在一起看星星。"
+  },
+  "music": { "sakura": "", "aurora": "", "starry": "" },
+  "volume": 0.36,
+  "quality": "auto",
+  "particleCount": 0,
+  "treeSize": 1,
+  "ribbon": "",
+  "speed": 1,
+  "rotation": 0.24,
+  "sensitivity": 0.55,
+  "reducedMotion": false,
+  "cameraPreview": false,
+  "soundEffects": true,
+  "gestures": {
+    "open": "scatter", "fist": "gather", "rock": "theme", "point": "album",
+    "pinch": "confirm", "thumb": "wish", "heart": "heart"
+  }
+}

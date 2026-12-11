@@ -1,0 +1,15 @@
+node_modules/
+dist/
+playwright-report/
+test-results/
+.qa-local/
+*.local
+
+# Local project brief, source references and working notes
+/Prompt.md
+/references/
+/docs/reference/
+/docs/参考与架构.md
+/docs/开发进度.md
+/docs/测试报告.md
+/docs/性能采样.json

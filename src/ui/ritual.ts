@@ -1,3 +1,4 @@
+import gestureGuideUrl from '../../output/pdf/星愿手势操作指南.pdf?url&no-inline'
 import { mediaUrl } from '../storage/config'
 import type { Personal } from '../storage/config'
 import { html, optionalText } from './dom'
@@ -56,6 +57,20 @@ export function helpPanel(panel: Panels) {
   panel.show('help', `<section class="panel-card help-panel">
     ${closeButton}
     <header class="panel-heading"><h2 tabindex="-1" id="panel-title">操作指南</h2></header>
+    <section class="guide-pdf" aria-labelledby="guide-pdf-title">
+      <div>
+        <h3 id="guide-pdf-title">手势图解 PDF</h3>
+        <p class="panel-secondary">按图对照手势、触发方式与操作效果。</p>
+      </div>
+      <div class="guide-pdf-links">
+        <a class="primary-button" href="${html(gestureGuideUrl)}" target="_blank" rel="noopener">查看 PDF<span class="sr-only">（在新标签页打开）</span></a>
+        <a class="quiet-button" href="${html(gestureGuideUrl)}" download="星愿手势操作指南.pdf">下载 PDF</a>
+      </div>
+    </section>
+    <section class="guide-about" aria-labelledby="guide-about-title">
+      <h3 id="guide-about-title">项目介绍</h3>
+      <p class="panel-secondary">「星愿」是一份可定制的 3D 圣诞礼物。在樱花之梦、极光之境与星月夜中，你可以用照片装饰圣诞树、放飞愿望，或拆开装着祝福与情书的礼盒。</p>
+    </section>
     <p class="panel-secondary">拖动旋转场景，滚轮或双指缩放。点击树上的拍立得，或者找一找树下的礼盒。</p>
     <div class="guide-columns">
       <div><h3>键盘</h3><dl>${guide(shortcuts, true)}</dl></div>

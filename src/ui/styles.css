@@ -636,8 +636,25 @@ input[type="color"] { padding: 2px; background: #111d33; height: 33px; width: 52
 .toggle-label input { width: 18px; height: 18px; }
 .settings-footer { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); padding-top: 13px; margin-top: 17px; }
 .settings-footer .primary-button { margin-left: auto; }
+.help-panel h3 { color: var(--gold); font: 600 1rem var(--serif); margin-bottom: 9px; }
+.guide-pdf {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #e9ce920b;
+}
+.guide-pdf h3 { margin-bottom: 3px; }
+.guide-pdf-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.guide-pdf-links a { min-height: 42px; text-decoration: none; white-space: nowrap; }
+.guide-pdf-links a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.guide-about { border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 14px; }
 .guide-columns { display: grid; grid-template-columns: .92fr 1.08fr; gap: 22px; margin-block: 18px; }
-.guide-columns h3 { color: var(--gold); font: 600 1rem var(--serif); margin-bottom: 9px; }
 .guide-columns dl > div { min-height: 32px; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; font-size: .77rem; line-height: 1.45; padding-block: 5px; border-bottom: 1px solid #e2dccc1a; }
 .guide-columns dt { color: #f1dfc3; }
 .guide-columns dd { text-align: right; color: #d0d0d6; }

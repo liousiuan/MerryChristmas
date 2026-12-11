@@ -57,6 +57,31 @@ test('拒绝摄像头权限后仍可切换场景与浏览相册', async ({ page 
   await expect(panel(page).getByRole('heading', { name: '回忆相册' })).toBeVisible()
 })
 
+test('操作指南可查看和下载手势图解 PDF，并展示项目介绍', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: '操作指南', exact: true }).click()
+  const guide = panel(page)
+  await expect(guide.getByRole('heading', { name: '项目介绍' })).toBeVisible()
+
+  const view = guide.getByRole('link', { name: '查看 PDF' })
+  const save = guide.getByRole('link', { name: '下载 PDF' })
+  await expect(view).toHaveAttribute('target', '_blank')
+  const url = await view.evaluate((link: HTMLAnchorElement) => link.href)
+  expect(new URL(url).origin).toBe(new URL(page.url()).origin)
+  const source = await readFile('output/pdf/星愿手势操作指南.pdf')
+  const response = await page.request.get(url)
+  expect(response.ok()).toBeTruthy()
+  expect(response.headers()['content-type']).toMatch(/^application\/pdf(?:;|$)/)
+  expect((await response.body()).equals(source)).toBe(true)
+
+  const downloading = page.waitForEvent('download')
+  await save.click()
+  const download = await downloading
+  expect(download.suggestedFilename()).toBe('星愿手势操作指南.pdf')
+  expect((await readFile((await download.path())!)).equals(source)).toBe(true)
+  await expect(guide).toBeVisible()
+})
+
 test('手势模块断连后提示刷新，恢复后本地模型处理虚拟摄像头画面', async ({ page, context, baseURL }) => {
   const tracker = /\/(?:src\/gestures\/tracker\.ts|assets\/tracker-[^/]+\.js)(?:\?.*)?$/
   await context.grantPermissions(['camera'], { origin: new URL(baseURL!).origin })
@@ -241,6 +266,8 @@ test('窄屏触屏、沉浸模式、横屏导航和 Canvas 降级', async ({ bro
     await page.setViewportSize({ width: 844, height: 390 })
     await page.getByRole('button', { name: '操作指南', exact: true }).tap()
     await expect(panel(page).getByRole('heading', { name: '操作指南' })).toBeVisible()
+    await expect(panel(page).getByRole('link', { name: '查看 PDF' })).toBeVisible()
+    await expect(panel(page).getByRole('link', { name: '下载 PDF' })).toBeVisible()
   } finally { await context.close() }
 })
 

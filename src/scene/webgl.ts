@@ -7,8 +7,10 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { clamp, damp, mix } from '../core/math'
 import type { WorldState } from '../core/state'
-import { QUALITY, recommendedQuality } from '../storage/config'
+import { THEMES } from '../core/themes'
+import { mediaUrl, QUALITY, recommendedQuality } from '../storage/config'
 import type { Memory, Personal, Quality } from '../storage/config'
+import type { Control } from '../studio/model'
 import { CrownDecorations, disposeGroup, Gifts, makeGround, Meteors } from './decorations'
 import type { Hit, Stage } from './interface'
 import { AirParticles, TreeParticles } from './particles'
@@ -27,6 +29,7 @@ export class WebGLStage implements Stage {
   private bloom?: UnrealBloomPass
   private output?: OutputPass
   private sky: Sky
+  private ambient = new HemisphereLight('#cee6ff', '#312a55', 2.12)
   private tree = new TreeParticles(150000)
   private air = new AirParticles()
   private crowns = new CrownDecorations()
@@ -54,6 +57,8 @@ export class WebGLStage implements Stage {
   private checkSince = 0
   private activeContext = true
   private config: Personal
+  private lastLook = -1
+  private particlePixels = 1
 
   constructor(private canvas: HTMLCanvasElement, config: Personal, initial: number, private onContext: (lost: boolean) => void) {
     this.config = config
@@ -64,13 +69,12 @@ export class WebGLStage implements Stage {
     this.renderer.toneMappingExposure = 1.05
     this.renderer.setClearColor('#0a1428')
     this.sky = new Sky(initial)
-    const ambient = new HemisphereLight('#cee6ff', '#312a55', 2.12)
     const warm = new DirectionalLight('#ffe2ae', 2.4)
     warm.position.set(-3, 6, 6)
     const rim = new DirectionalLight('#7eb6ff', 1.53)
     rim.position.set(5, 1.4, -4)
     this.scene.add(this.sky.object, this.ground, this.tree.object, this.air.object, this.crowns.group,
-      this.gifts.group, this.mobiles.group, this.meteors.object, ambient, warm, rim)
+      this.gifts.group, this.mobiles.group, this.meteors.object, this.ambient, warm, rim)
     canvas.addEventListener('webglcontextlost', this.contextLost)
     canvas.addEventListener('webglcontextrestored', this.contextRestored)
     this.apply(config)
@@ -82,6 +86,7 @@ export class WebGLStage implements Stage {
 
   apply(config: Personal) {
     this.config = config
+    this.lastLook = -1
     this.quality = config.quality === 'auto' ? this.auto : config.quality
     this.gifts.setType(config.gift.type)
     this.resize()
@@ -90,6 +95,7 @@ export class WebGLStage implements Stage {
   memories(entries: Memory[]) { this.mobiles.sync(entries) }
 
   resize() {
+    this.lastLook = -1
     this.width = Math.max(1, this.canvas.clientWidth)
     this.height = Math.max(1, this.canvas.clientHeight)
     this.camera.aspect = this.width / this.height
@@ -98,7 +104,9 @@ export class WebGLStage implements Stage {
     this.renderer.setPixelRatio(this.pixels)
     this.renderer.setSize(this.width, this.height, false)
     const mobileScale = clamp(this.height / 780, .77, 1.4)
-    this.tree.configure(this.config.particleCount || profile.count, this.config.ribbon, this.pixels * mobileScale)
+    this.particlePixels = this.pixels * mobileScale
+    this.tree.configure(this.config.particleCount || profile.count, this.config.ribbon, this.particlePixels)
+    this.canvas.dataset.particleCount = String(this.config.particleCount || profile.count)
     this.resizeComposer(profile.bloom)
   }
 
@@ -129,32 +137,68 @@ export class WebGLStage implements Stage {
 
   tick(state: WorldState, dt: number, beat: number, reduced: boolean) {
     if (!this.activeContext) return
+    const look = this.config.studio?.themes[THEMES[state.nextTheme].id]
+    const parameter = (key: Control, fallback: number) => {
+      const value = look?.params[key]
+      return typeof value === 'number' ? value : fallback
+    }
+    const tint = (key: Control) => {
+      const value = look?.params[key]
+      return typeof value === 'string' ? value : ''
+    }
+    if (look && this.lastLook !== state.nextTheme) {
+      this.lastLook = state.nextTheme
+      const count = parameter('particleCount', 0) || this.config.particleCount || QUALITY[this.quality].count
+      this.tree.shape(parameter('layers', 0) || 10, parameter('spirals', 0) || 6.35, parameter('ribbonCount', 0) || 1)
+      const drawn = clamp(Math.round(count * parameter('density', 1)), 1000, 150000)
+      this.tree.configure(drawn, tint('ribbonColor') || this.config.ribbon, this.particlePixels)
+      this.canvas.dataset.particleCount = String(drawn)
+      if (typeof look.params.bloom === 'number') this.resizeComposer(look.params.bloom > 0)
+      else this.resizeComposer(QUALITY[this.quality].bloom)
+    }
     const gift = state.gift
-    if (!reduced && !state.focus) this.manualTurn += dt * this.config.rotation
-    this.turn = damp(this.turn, this.manualTurn, 7, dt)
+    if (!reduced && !state.focus) this.manualTurn += dt * parameter('rotation', this.config.rotation)
+    this.turn = damp(this.turn, this.manualTurn, 7 * parameter('cameraSpeed', 1), dt)
     const tall = this.camera.aspect < .82
     const fit = this.camera.aspect < .58 ? mix(16.55, 14.1, clamp((this.camera.aspect - .4) / .18)) : 13.35
-    const scaleDelta = this.config.treeSize - 1
+    const size = this.config.treeSize * parameter('treeHeight', 1)
+    const width = this.config.treeSize * parameter('crownWidth', 1)
+    const scaleDelta = size - 1
     const distance = fit * this.zoomFactor * (1 + .56 * scaleDelta)
     const shift = tall ? 0 : clamp((this.camera.aspect - .87) * .098, 0, .079)
-    this.cameraShift = damp(this.cameraShift, mix(shift, tall ? 0 : -.155, gift), 5, dt)
+    this.cameraShift = damp(this.cameraShift, mix(shift, tall ? 0 : -.155, gift), 5 * parameter('cameraSpeed', 1), dt)
     this.camera.setViewOffset(this.width, this.height, -this.width * this.cameraShift, -this.height * (tall ? .003 : -.018), this.width, this.height)
     const giftX = this.gifts.center.x
     this.camera.position.set(giftX * gift, .7 + this.tilt * 3.3 - gift * .91, mix(distance, 6.8, gift))
     this.camera.lookAt(giftX * gift, mix(.15 + scaleDelta * 1.12, -.47, gift), 0)
     this.camera.updateMatrixWorld()
-    this.tree.update(state, this.turn, this.config.treeSize, this.camera.aspect, reduced, beat)
+    this.tree.update(state, this.turn, size, this.camera.aspect, reduced, beat)
     this.sky.update(state, this.camera.aspect, this.turn, this.quality === 'low', reduced)
-    this.air.update(state, this.pixels, this.camera.aspect)
-    this.crowns.update(state, this.turn, this.config.treeSize, reduced)
-    this.mobiles.update(state, this.camera, this.turn, this.config.treeSize, reduced)
+    const landscape = look?.params.landscape !== false
+    if (look) {
+      this.tree.decorate({ width, particle: parameter('particleSize', 1), twinkle: parameter('twinkle', 1),
+        radius: parameter('radius', 1), vortex: parameter('vortex', 1), light: parameter('light', 1),
+        motion: parameter('turbulence', 1), start: tint('particleColor'), end: tint('particleTop'),
+        texture: mediaUrl(look.texture) })
+      this.sky.decorate(mediaUrl(look.background), tint('backgroundColor'), parameter('stars', 1), parameter('aurora', 1),
+        landscape, parameter('fog', 0), parameter('vortex', 1), state.weights[state.nextTheme])
+      this.ambient.intensity = 2.12 * parameter('ambient', 1)
+      this.renderer.toneMappingExposure = 1.05 * parameter('exposure', 1)
+    }
+    this.ground.visible = landscape
+    this.air.update(state, this.pixels, this.camera.aspect, parameter(state.nextTheme === 0 ? 'petals' : 'snow', 1))
+    this.crowns.update(state, this.turn, size, reduced, width, parameter('starSize', 1), tint('starColor'), parameter('light', 1))
+    this.mobiles.update(state, this.camera, this.turn, size, reduced, width)
     this.gifts.update(state, dt * this.config.speed, reduced)
     this.meteors.update(dt, state, reduced)
     this.color.setRGB(0, 0, 0)
     state.weights.forEach((weight, index) => this.color.add(this.swatch.copy(terrain[index]).multiplyScalar(weight)))
     this.ground.material.uniforms.uLight.value.copy(this.color)
     this.ground.material.uniforms.uBrightness.value = (1 - state.quiet * .7) * (1 - state.heart * .65)
-    if (this.bloom) this.bloom.strength = (reduced ? .21 : .44) + gift * .19 + state.quiet * .14
+    if (this.bloom) {
+      this.bloom.strength = ((reduced ? .21 : .44) + gift * .19 + state.quiet * .14) * parameter('bloom', 1)
+      this.bloom.threshold = parameter('bloomThreshold', .83)
+    }
     if (this.composer) this.composer.render(dt)
     else this.renderer.render(this.scene, this.camera)
     this.adapt(dt, state)
@@ -169,6 +213,7 @@ export class WebGLStage implements Stage {
     if (this.checkFrames / this.checkTime < 27 && this.checkSince > 4.9) {
       this.auto = this.quality = tierNames[tierNames.indexOf(this.quality) - 1]
       this.checkSince = 0
+      this.lastLook = -1
       this.resize()
     }
     this.checkTime = this.checkFrames = 0
@@ -193,13 +238,17 @@ export class WebGLStage implements Stage {
   grab(id: string, x: number, y: number) { return this.mobiles.grab(id, x, y, this.width, this.height, this.camera) }
   dragPhoto(x: number, y: number) { this.mobiles.drag(x, y, this.width, this.height, this.camera) }
   releasePhoto() { this.mobiles.release() }
+  placement() { return this.mobiles.placement() }
   meteor() { this.meteors.shoot() }
   unwrap(open: boolean) { if (open) this.gifts.open(); else this.gifts.close() }
+  giftModel(type: Personal['gift']['type'], url = '') { this.gifts.setType(type, mediaUrl(url)) }
 
   dispose() {
     this.canvas.removeEventListener('webglcontextlost', this.contextLost)
     this.canvas.removeEventListener('webglcontextrestored', this.contextRestored)
     this.sky.dispose()
+    this.tree.disposeTexture()
+    this.gifts.disposeModel()
     this.mobiles.dispose()
     disposeGroup(this.scene)
     this.disposeComposer()

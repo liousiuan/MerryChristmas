@@ -43,6 +43,7 @@ export class GestureController {
   private lastSeen = -Infinity
 
   constructor(callbacks: InputCallbacks) { this.callbacks = callbacks }
+  configure(tuning?: HoldFilter['tuning']) { this.filter.tuning = tuning }
 
   frame(input: Hand[], aspect: number, now: number): GestureFrame {
     const accepted = input.filter(({ points }) => validLandmarks(points) && palmScale(points, aspect) > .042)
@@ -60,12 +61,12 @@ export class GestureController {
       this.clearTracking()
     }
     this.lastSeen = now
-    this.hands = accepted.map(({ points, world }, index) => {
+    this.hands = accepted.map(({ points, world, score }, index) => {
       const prior = this.hands[index]?.points
-      if (!prior) return { points, world }
+      if (!prior) return { points, world, score }
       const motion = Math.hypot(points[9].x - prior[9].x, points[9].y - prior[9].y)
       const amount = clamp(.41 + motion * 7, .41, .81)
-      return { points: points.map((point, at) => shift(prior[at], point, amount)), world }
+      return { points: points.map((point, at) => shift(prior[at], point, amount)), world, score }
     })
 
     const first = this.hands[0].points
@@ -163,7 +164,9 @@ export class GestureController {
 
   reset() {
     this.clearTracking()
+    const tuning = this.filter.tuning
     this.filter = new HoldFilter()
+    this.filter.tuning = tuning
     this.lastSeen = this.lastSwipe = -Infinity
   }
 

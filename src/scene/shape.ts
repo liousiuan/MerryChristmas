@@ -8,7 +8,7 @@ export function crownRadius(height: number) {
   return .055 + 1.99 * (1 - height) ** .88
 }
 
-export function treeBuffers(count: number) {
+export function treeBuffers(count: number, layers = 10, spirals = 6.35, ribbons = 1) {
   const position = new Float32Array(count * 3)
   const seed = new Float32Array(count * 4)
   const kind = new Float32Array(count)
@@ -19,7 +19,7 @@ export function treeBuffers(count: number) {
     if (i % 64 < 5) {
       // The same helix is sampled at different distances from the wire.
       h = mix(.022, .97, a)
-      angle = h * TAU * 6.35 + (b - .5) * .085 + .45
+      angle = h * TAU * spirals + (b - .5) * .085 + .45 + (i % ribbons) * TAU / ribbons
       radius = crownRadius(h) * mix(1.015, 1.075, c)
       h += (d - .5) * .006 + Math.sin(angle + .6) * .0105
       type = i % 64 === 0 ? 2 : 1
@@ -30,10 +30,10 @@ export function treeBuffers(count: number) {
       angle = c * TAU
       type = 2
     } else {
-      const tier = Math.min(9, Math.floor(a ** 1.55 * 10))
-      const base = tier / 10
+      const tier = Math.min(layers - 1, Math.floor(a ** 1.55 * layers))
+      const base = tier / layers
       const tip = b ** .52
-      const spokeCount = 22 - tier
+      const spokeCount = Math.max(6, 22 - tier)
       const spoke = Math.floor(c * spokeCount)
       const branchAngle = spoke / spokeCount * TAU + tier * 2.39996
       const lobe = 1 + .115 * Math.sin(spoke * 2.45 + tier)

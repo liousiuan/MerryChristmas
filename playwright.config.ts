@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test'
 
-const external = process.env.WONDERLAND_TEST_URL
+const external = process.env.STUDIO_TEST_URL || process.env.WONDERLAND_TEST_URL
 const baseURL = external || 'http://127.0.0.1:4178'
 const channel = process.env.WONDERLAND_BROWSER || undefined
 

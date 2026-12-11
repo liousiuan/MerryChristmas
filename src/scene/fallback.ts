@@ -5,7 +5,7 @@ import type { Memory, Personal } from '../storage/config'
 import type { Hit, Stage } from './interface'
 import { STAR_HEIGHT, treeBuffers } from './shape'
 
-interface Card { id: string; photo: HTMLImageElement; rect: DOMRect; offset: [number, number] }
+interface Card { id: string; photo: HTMLImageElement; rect: DOMRect; offset: [number, number]; layout?: Memory['layout'] }
 
 export class CanvasStage implements Stage {
   readonly kind = 'canvas'
@@ -31,10 +31,10 @@ export class CanvasStage implements Stage {
 
   apply(config: Personal) { this.config = config }
   memories(entries: Memory[]) {
-    this.remembered = entries.map(({ id, src }) => {
+    this.remembered = entries.map(({ id, src, layout }) => {
       const photo = new Image()
       photo.src = mediaUrl(src)
-      return { id, photo, rect: new DOMRect(), offset: [0, 0] }
+      return { id, photo, rect: new DOMRect(), offset: [0, 0], layout }
     })
   }
 
@@ -117,11 +117,20 @@ export class CanvasStage implements Stage {
 
   private cards(state: WorldState, midX: number, midY: number, amount: number) {
     this.remembered.forEach((card, index) => {
-      const phase = index * 2.39996 + this.turn
+      const manual = card.layout?.mode === 'manual' ? card.layout : undefined
+      const phase = index * 2.39996 + this.turn + (card.layout?.angle ?? 0) * Math.PI / 180
       const front = Math.sin(phase)
-      const x = mix(midX + Math.cos(phase) * amount * (1.88 - index * .1), midX + Math.cos(phase - this.turn) * this.width * .36, state.spread)
-      const y = mix(midY + (2.16 - index * .38) * amount, midY + Math.sin(index * 2.39996) * this.height * .31, state.spread)
-      const w = Math.max(20, amount * (.4 + front * .07))
+      const count = this.remembered.length
+      const tier = (index + .5) / count
+      const radius = count <= 12 ? 1.88 - index * .1 : 1.85 - tier * 1.55
+      const height = count <= 12 ? 2.16 - index * .38 : 2.3 - tier * 4.8
+      const treeX = manual
+        ? midX + (manual.x * Math.cos(this.turn) - manual.z * Math.sin(this.turn)) * amount
+        : midX + Math.cos(phase) * amount * (radius + (card.layout?.radius ?? 0))
+      const treeY = midY + (manual ? -manual.y : height) * amount - (card.layout?.height ?? 0) * amount
+      const x = mix(treeX, midX + Math.cos(phase - this.turn) * this.width * .36, state.spread)
+      const y = mix(treeY, midY + Math.sin(index * 2.39996) * this.height * .31, state.spread)
+      const w = Math.max(20, amount * (.4 + front * .07) * (card.layout?.scale ?? 1))
       card.rect = new DOMRect(x - w / 2 + card.offset[0], y - w / 2 + card.offset[1], w, w * 1.22)
       if (this.chosen === card.id || state.heart > .5) return
       const { x: left, y: top } = card.rect

@@ -19,7 +19,9 @@ export interface Stage {
   grab(id: string, x: number, y: number): boolean
   dragPhoto(x: number, y: number): void
   releasePhoto(): void
+  placement?(): { id: string; x: number; y: number; z: number } | undefined
   meteor(): void
   unwrap(open: boolean): void
+  giftModel?(type: Personal['gift']['type'], url?: string): void
   dispose(): void
 }

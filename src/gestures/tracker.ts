@@ -7,6 +7,7 @@ import { asset } from '../storage/config'
 import type { CameraStartupStage } from './camera-errors'
 import type { GestureController, GestureFrame } from './controller'
 import { POSE_NAMES } from './recognizer'
+import type { ViewerStudio } from '../studio/model'
 
 export class HandTracker {
   private task?: HandLandmarker
@@ -16,6 +17,7 @@ export class HandTracker {
   private lastTime = -1
   private gap = 48
   private debug = false
+  private tuning?: ViewerStudio['gestures']
 
   constructor(private video: HTMLVideoElement, private drawing: HTMLCanvasElement, private status: HTMLElement,
     private gestures: GestureController, private feedback: (frame: GestureFrame) => void,
@@ -23,6 +25,7 @@ export class HandTracker {
 
   get active() { return Boolean(this.stream && this.task) }
   setPreview(on: boolean) { this.debug = on }
+  configure(tuning?: ViewerStudio['gestures']) { this.tuning = tuning }
 
   async start(onStage: (stage: Exclude<CameraStartupStage, 'script'>) => void) {
     const token = ++this.epoch
@@ -44,8 +47,10 @@ export class HandTracker {
       wasmBinaryPath: simd ? simdBinary : scalarBinary,
     }, {
       baseOptions: { modelAssetPath: asset('assets/models/hand_landmarker.task'), delegate: 'CPU' },
-      runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .53,
-      minHandPresenceConfidence: .52, minTrackingConfidence: .51,
+      runningMode: 'VIDEO', numHands: this.tuning?.twoHands === false ? 1 : 2,
+      minHandDetectionConfidence: this.tuning?.confidence ?? .53,
+      minHandPresenceConfidence: (this.tuning?.confidence ?? .53) - .01,
+      minTrackingConfidence: (this.tuning?.confidence ?? .53) - .02,
     })
     if (token !== this.epoch) { task.close(); return false }
     this.task = task
@@ -73,8 +78,9 @@ export class HandTracker {
         const result = this.task.detectForVideo(this.video, now)
         const aspect = this.video.videoWidth / this.video.videoHeight || 1
         const hands = result.landmarks.map((points, i) => ({
-          points: points.map(({ x, y, z }) => ({ x: 1 - x, y, z })),
+          points: points.map(({ x, y, z }) => ({ x: this.tuning?.mirror === false ? x : 1 - x, y, z })),
           world: result.worldLandmarks[i],
+          score: result.handednesses[i]?.[0]?.score,
         }))
         const frame = this.gestures.frame(hands, aspect, now)
         this.feedback(frame)

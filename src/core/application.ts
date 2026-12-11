@@ -10,6 +10,8 @@ import { CanvasStage } from '../scene/fallback'
 import type { Stage } from '../scene/interface'
 import { WebGLStage } from '../scene/webgl'
 import type { Gesture, Memory, Personal } from '../storage/config'
+import { mediaUrl, normalize, themeNumber } from '../storage/config'
+import type { ViewerStudio } from '../studio/model'
 import { savePersonal } from '../storage/local'
 import { Album } from '../ui/album'
 import { element } from '../ui/dom'
@@ -20,10 +22,11 @@ import { mountShell, Panels, revealTheme } from '../ui/shell'
 import { clamp } from './math'
 import { WorldState } from './state'
 import type { Focus } from './state'
-import { themeIndex } from './themes'
+import { themeIndex, THEMES } from './themes'
 import type { ThemeIndex } from './themes'
 
 type Drag = { x: number; y: number; length: number; picked: string; multi: boolean }
+type Egg = ViewerStudio['gifts'][number]
 
 export class Application {
   private ui: ReturnType<typeof mountShell>
@@ -52,9 +55,19 @@ export class Application {
   private pinchDistance = 0
   private immersive = false
   private destroyed = false
+  private studioLayout = false
+  private activeEgg?: Egg
+  private heard = new Set<string>()
+  private plays = new Map<string, number>()
+  private cueTimers = new Set<number>()
+  private inCue = false
+  private telemetryAt = 0
+  private letterFrame = 0
+  private fontUrl = ''
+  private letterFont?: FontFace
   private backdrop = new AbortController()
 
-  constructor(app: HTMLElement, private config: Personal) {
+  constructor(app: HTMLElement, private config: Personal, private managed?: 'live' | 'preview') {
     this.ui = mountShell(app)
     this.gestureHud = element(this.ui.view, '#gesture-hud')
     this.panelGestureHud = element(this.ui.dialog, '#panel-gesture-hud')
@@ -75,7 +88,7 @@ export class Application {
     }
     this.ui.view.dataset.renderer = this.stage.kind
     this.album = new Album(this.panels, element(app, '#photo-files'), () => this.stage,
-      () => this.config.photos, (photos) => this.updateMemories(photos), this.notify, () => this.reduced)
+      () => this.photosFor(this.state.nextTheme), (photos) => this.updateMemories(photos), this.notify, () => this.reduced)
     this.settings = new Settings(this.panels, () => this.config, (next) => this.applySettings(next), this.notify,
       () => this.stage.actualQuality, element(app, '#config-file'), element(app, '#gift-file'), element(app, '#music-file'),
       () => this.openAlbum(undefined, true))
@@ -88,15 +101,82 @@ export class Application {
       pinchEnd: (cancel) => this.endPinch(cancel),
     })
     this.gestures.sensitivity = config.sensitivity
-    this.stage.memories(this.config.photos)
+    this.gestures.configure(config.studio?.gestures)
     revealTheme(this.ui.view, initial)
+    this.applyStudioLook(initial)
     this.installInputs()
     this.wake()
     this.firstVisit()
+    if (config.studio?.copy.showAt === 'concept') this.notify(config.studio.copy.letter)
     this.raf = requestAnimationFrame(this.tick)
+    if (managed === 'preview' && window.parent !== window) {
+      window.parent.postMessage({ type: 'studio:ready' }, location.origin)
+    }
   }
 
   private get reduced() { return this.mode.matches || this.config.reducedMotion }
+
+  private photosFor(theme: ThemeIndex) {
+    const id = THEMES[theme].id
+    return this.config.photos.filter(photo => !photo.themes?.length || photo.themes.includes(id))
+  }
+
+  private applyStudioLook(theme: ThemeIndex) {
+    const id = THEMES[theme].id
+    this.stage.memories(this.photosFor(theme).filter(photo => photo.onTree !== false))
+    this.state.timing = {
+      gather: themeNumber(this.config, id, 'gatherDuration', 1),
+      scatter: themeNumber(this.config, id, 'scatterDuration', 1),
+      theme: themeNumber(this.config, id, 'themeDuration', 1),
+      damping: themeNumber(this.config, id, 'damping', 1),
+      motion: themeNumber(this.config, id, 'motion', 1),
+    }
+    const copy = this.config.studio?.copy
+    if (copy?.title) element(this.ui.view, '#theme-name').textContent = copy.title
+    if (copy?.subtitle) element(this.ui.view, '#theme-english').textContent = copy.subtitle
+    if (copy?.fontUrl !== this.fontUrl) {
+      this.fontUrl = copy?.fontUrl || ''
+      if (this.letterFont) document.fonts.delete(this.letterFont)
+      if (this.fontUrl) {
+        const face = new FontFace('StudioLetter', 'url("' + mediaUrl(this.fontUrl) + '")')
+        this.letterFont = face
+        void face.load().then(font => {
+          if (!this.destroyed && this.letterFont === font) document.fonts.add(font)
+        }).catch(() => {})
+      }
+    }
+    if (this.config.studio) this.ui.view.dataset.release = this.config.studio.release
+    this.ui.view.dataset.mirror = this.config.studio?.gestures.mirror === false ? 'false' : 'true'
+  }
+
+  private studioMessage = (event: MessageEvent) => {
+    if (event.origin !== location.origin || event.source !== window.parent || !event.data || window.parent === window) return
+    if (event.data.type === 'studio:render') {
+      const previousHands = this.config.studio?.gestures
+      this.config = normalize(event.data.config)
+      if (event.data.gesturePreview) this.config.cameraPreview = true
+      this.studioLayout = event.data.layout === true
+      this.stage.apply(this.config)
+      this.audio.configure(this.config)
+      this.gestures.sensitivity = this.config.sensitivity
+      this.gestures.configure(this.config.studio?.gestures)
+      const next = themeIndex(this.config.theme)
+      if (next !== this.state.nextTheme) this.setTheme(next)
+      else {
+        revealTheme(this.ui.view, next)
+        this.applyStudioLook(next)
+      }
+      if (JSON.stringify(previousHands) !== JSON.stringify(this.config.studio?.gestures) && this.cameraState !== 'off') {
+        this.stopCamera('手势参数已更新，可以重新开启摄像头。')
+      }
+      this.showPreview()
+    } else if (event.data.type === 'studio:test-gift') {
+      const gift = this.config.studio?.gifts.find(item => item.id === event.data.id)
+      if (gift) this.playEgg(gift)
+    } else if (event.data.type === 'studio:camera') {
+      void this.camera()
+    }
+  }
 
   private firstVisit() {
     try {
@@ -129,6 +209,7 @@ export class Application {
 
   private installInputs() {
     const listen = { signal: this.backdrop.signal }
+    if (this.managed === 'preview') window.addEventListener('message', this.studioMessage, listen)
     const { canvas, view, dialog } = this.ui
     view.addEventListener('click', event => {
       const button = (event.target as Element).closest<HTMLButtonElement>('button')
@@ -243,6 +324,7 @@ export class Application {
       return
     }
     if (this.panels.kind || event.repeat) return
+    if (this.triggerEgg('keyboard', event.key.toLowerCase())) { event.preventDefault(); return }
     if (/^[123]$/.test(event.key)) { event.preventDefault(); this.setTheme((Number(event.key) - 1) as ThemeIndex); return }
     const action = event.code === 'Space' ? 'scatter' :
       ({ a: 'album', w: 'wish', h: 'heart', g: 'gift', f: 'fullscreen', m: 'music' })[event.key.toLowerCase()]
@@ -293,10 +375,14 @@ export class Application {
     const drag = this.pointers.get(event.pointerId)
     if (!drag) return
     this.pointers.delete(event.pointerId)
+    if (this.studioLayout && !canceled && drag.picked && drag.length >= 6) {
+      const placement = this.stage.placement?.()
+      if (placement) window.parent.postMessage({ type: 'studio:placement', ...placement }, location.origin)
+    }
     this.stage.releasePhoto()
     if (canceled || drag.multi || drag.length >= 6 || this.panels.kind) return
     const hit = this.stage.hit(event.clientX, event.clientY)
-    if (hit?.type === 'memory') this.openAlbum(hit.id)
+    if (hit?.type === 'memory' && !this.triggerEgg('photo')) this.openAlbum(hit.id)
     if (hit?.type === 'gift') this.openGift()
   }
 
@@ -316,18 +402,25 @@ export class Application {
     this.clearFocus()
     this.state.switchTheme(theme)
     revealTheme(this.ui.view, theme)
+    this.applyStudioLook(theme)
     this.audio.changeTheme(theme)
     this.audio.sound('theme')
   }
 
   private clearFocus() {
     window.clearTimeout(this.eventTimer)
+    cancelAnimationFrame(this.letterFrame)
+    if (!this.inCue) this.stopCues()
     if (this.panels.kind === 'album') void this.album.close(false)
     if (this.panels.kind === 'settings') this.settings.close()
-    if (this.state.focus === 'GIFT') this.stage.unwrap(false)
+    if (this.state.focus === 'GIFT') {
+      this.stage.unwrap(false)
+      this.stage.giftModel?.(this.config.gift.type)
+    }
     element(this.ui.view, '#heart-note').hidden = true
     this.ui.dialog.classList.remove('returning')
     this.state.focus = null
+    this.activeEgg = undefined
     this.panels.close()
   }
 
@@ -344,6 +437,7 @@ export class Application {
   private openAlbum(id?: string, edit = false) {
     this.clearFocus()
     this.state.focus = 'ALBUM'
+    this.heard.add('album')
     this.audio.sound('album')
     this.album.open(id, edit)
   }
@@ -352,7 +446,7 @@ export class Application {
     if (this.state.focus === 'WISH') { this.releaseWish(); return }
     this.clearFocus()
     this.state.focus = 'WISH'
-    wishPanel(this.panels)
+    wishPanel(this.panels, this.config)
   }
 
   private releaseWish() {
@@ -361,6 +455,7 @@ export class Application {
     this.clearFocus()
     this.stage.meteor()
     this.audio.sound('meteor')
+    this.heard.add('wish')
     if (wish) {
       const written = document.createElement('div')
       written.className = 'wish-trail'
@@ -369,30 +464,67 @@ export class Application {
       window.setTimeout(() => written.remove(), 2350)
     }
     this.eventTimer = window.setTimeout(() => {
-      this.notify(this.config.blessing || '愿你的愿望随星光抵达。')
+      if (!this.triggerEgg('wish')) this.notify(this.config.studio?.copy.wishDone || this.config.blessing || '愿你的愿望随星光抵达。')
     }, this.reduced ? 650 : 1400)
   }
 
-  private heart(continueGift: boolean) {
+  private heart(continueGift: boolean, egg?: Egg) {
     this.scatter(false)
     this.clearFocus()
     this.state.focus = 'HEART'
+    this.heard.add('heart')
     this.audio.sound('heart')
     const note = element(this.ui.view, '#heart-note')
-    note.textContent = this.config.heartText
-    note.hidden = !this.config.heartText
+    const copy = this.config.studio?.copy
+    note.textContent = egg?.text || (copy?.showAt === 'afterHeart' ? copy.letter : this.config.heartText)
+    note.hidden = !note.textContent
     this.eventTimer = window.setTimeout(() => {
-      if (continueGift) this.openGift()
+      if (egg) this.finishEgg(egg, true)
+      else if (this.triggerEgg('heart')) return
+      else if (continueGift && !this.config.studio) this.openGift()
       else { this.clearFocus(); this.wake() }
-    }, this.reduced ? 3050 : 5200 / this.config.speed)
+    }, egg?.duration ? egg.duration * 1000 : this.reduced ? 3050 : 5200 / this.config.speed)
   }
 
   private openGift() {
-    if (this.state.focus === 'GIFT') return
+    if (this.config.studio) {
+      if (this.triggerEgg('manual')) return
+      const fallback = this.config.studio.gifts.find(gift => gift.trigger === 'heart' && gift.kind === 'box' && this.eligible(gift))
+      if (fallback) this.playEgg(fallback)
+      else this.notify('这份作品没有可直接打开的礼盒。')
+      return
+    }
+    this.openBox()
+  }
+
+  private openBox(egg?: Egg) {
+    if (this.state.focus === 'GIFT' && !egg) return
     this.clearFocus()
     this.state.focus = 'GIFT'
-    this.giftStage = 'sealed'
-    giftPanel(this.panels, this.config, 'sealed')
+    this.activeEgg = egg
+    const detail = this.giftDetails()
+    this.stage.giftModel?.(detail.gift.type, egg?.modelUrl)
+    if (egg?.kind === 'letter' || egg?.kind === 'video' || egg?.kind === 'model') {
+      this.stage.unwrap(true)
+      this.showOpenGift()
+    } else {
+      this.giftStage = 'sealed'
+      giftPanel(this.panels, detail, 'sealed')
+    }
+  }
+
+  private giftDetails(): Personal {
+    const egg = this.activeEgg
+    if (!egg) return this.config
+    return {
+      ...this.config, gift: {
+        ...this.config.gift,
+        title: egg.title || this.config.studio?.copy.giftTitle || this.config.gift.title,
+        letter: egg.text || this.config.studio?.copy.letter || this.config.gift.letter,
+        type: egg.video ? 'video' : egg.image ? 'image' : egg.kind === 'letter' ? 'letter' : egg.model,
+        media: egg.video || egg.image,
+      },
+    }
   }
 
   private openRibbon() {
@@ -400,36 +532,124 @@ export class Application {
     this.giftStage = 'opening'
     this.audio.sound('gift')
     this.stage.unwrap(true)
-    giftPanel(this.panels, this.config, 'opening')
-    this.eventTimer = window.setTimeout(() => {
-      this.giftStage = 'open'
-      giftPanel(this.panels, this.config, 'open')
-    }, this.reduced ? 700 : 1580 / this.config.speed)
+    giftPanel(this.panels, this.giftDetails(), 'opening')
+    this.eventTimer = window.setTimeout(() => this.showOpenGift(),
+      this.activeEgg?.duration ? this.activeEgg.duration * 1000 : this.reduced ? 700 : 1580 / this.config.speed)
+  }
+
+  private showOpenGift() {
+    this.giftStage = 'open'
+    giftPanel(this.panels, this.giftDetails(), 'open')
+    const letter = this.ui.content.querySelector<HTMLElement>('.studio-letter')
+    const card = this.ui.content.querySelector<HTMLElement>('.gift-card')
+    const copy = this.config.studio?.copy
+    if (letter && card && copy && !this.reduced && (copy.typing || copy.autoScroll)) {
+      const walker = document.createTreeWalker(letter, NodeFilter.SHOW_TEXT)
+      const segments: { node: Node; text: string }[] = []
+      while (walker.nextNode()) segments.push({ node: walker.currentNode, text: walker.currentNode.textContent || '' })
+      const total = segments.reduce((length, part) => length + part.text.length, 0)
+      const started = performance.now()
+      const draw = (now: number) => {
+        const elapsed = now - started
+        let visible = copy.typing ? Math.floor(elapsed / copy.typing) : total
+        const finished = visible >= total
+        for (const { node, text } of segments) {
+          node.textContent = text.slice(0, Math.max(0, visible))
+          visible -= text.length
+        }
+        if (copy.autoScroll) card.scrollTop = Math.min(card.scrollHeight - card.clientHeight, elapsed / 42)
+        if (!finished || copy.autoScroll && card.scrollTop < card.scrollHeight - card.clientHeight - 1) {
+          this.letterFrame = requestAnimationFrame(draw)
+        }
+      }
+      this.letterFrame = requestAnimationFrame(draw)
+    }
+    const egg = this.activeEgg
+    if (egg && egg.after !== 'stay') this.eventTimer = window.setTimeout(() => this.finishEgg(egg, true), 4500)
+  }
+
+  private eligible(egg: Egg) {
+    return egg.enabled && (egg.condition === 'none' || this.heard.has(egg.condition))
+      && (!egg.limit || (this.plays.get(egg.id) ?? 0) < egg.limit)
+  }
+
+  private triggerEgg(trigger: Egg['trigger'], key?: string) {
+    const egg = this.config.studio?.gifts.find(item => item.trigger === trigger && this.eligible(item)
+      && (trigger !== 'gesture' || item.gesture === key) && (trigger !== 'keyboard' || item.shortcut === key))
+    if (!egg) return false
+    this.playEgg(egg)
+    return true
+  }
+
+  private playEgg(egg: Egg) {
+    this.plays.set(egg.id, (this.plays.get(egg.id) ?? 0) + 1)
+    if (egg.kind === 'heart') this.heart(false, egg)
+    else if (egg.kind === 'meteor') {
+      this.clearFocus()
+      this.stage.meteor()
+      this.audio.sound('meteor')
+      if (egg.text) this.notify(egg.text)
+      this.eventTimer = window.setTimeout(() => this.finishEgg(egg, false), (egg.duration || 2.4) * 1000)
+    } else if (egg.kind === 'album') {
+      this.openAlbum()
+      if (egg.text) this.notify(egg.text)
+      if (egg.after !== 'stay') this.eventTimer = window.setTimeout(() => this.finishEgg(egg, true), (egg.duration || 4) * 1000)
+    } else this.openBox(egg)
+    if (egg.audio && !egg.timeline.some(cue => cue.kind === 'music')) this.audio.playClip(egg.audio)
+    for (const cue of egg.timeline) {
+      this.cueTimers.add(window.setTimeout(() => {
+        this.inCue = true
+        try {
+          switch (cue.kind) {
+            case 'text': if (cue.text) this.notify(cue.text); break
+            case 'music': if (egg.audio) this.audio.playClip(egg.audio); break
+            case 'camera': this.stage.zoom(cue.zoom); break
+            case 'heart': this.heart(false, egg); break
+            case 'meteor': this.stage.meteor(); this.audio.sound('meteor'); break
+            case 'tree': this.scatter(false); break
+            case 'scatter': this.scatter(true); break
+          }
+        } finally { this.inCue = false }
+      }, cue.at * 1000))
+    }
+  }
+
+  private stopCues() {
+    this.cueTimers.forEach(timer => clearTimeout(timer))
+    this.cueTimers.clear()
+  }
+
+  private finishEgg(egg: Egg, close: boolean) {
+    if (close) this.clearFocus()
+    if (egg.after !== 'stay') this.scatter(egg.after === 'scatter')
+    const ending = this.config.studio?.copy.ending
+    if (ending) this.notify(ending)
   }
 
   private async updateMemories(photos: Memory[]) {
     const previous = this.config
     const updated = { ...previous, photos }
     this.config = updated
-    this.stage.memories(photos)
+    this.applyStudioLook(this.state.nextTheme)
     try {
-      await savePersonal(updated)
+      if (!this.managed) await savePersonal(updated)
     } catch (error) {
       if (this.config === updated) {
         this.config = previous
-        this.stage.memories(previous.photos)
+        this.applyStudioLook(this.state.nextTheme)
       }
       throw error
     }
   }
 
   private async applySettings(next: Personal) {
-    await savePersonal(next)
+    if (!this.managed) await savePersonal(next)
     this.config = next
     this.stage.apply(next)
-    this.stage.memories(next.photos)
+    this.applyStudioLook(this.state.nextTheme)
     this.audio.configure(next)
     this.gestures.sensitivity = next.sensitivity
+    this.gestures.configure(next.studio?.gestures)
     this.showPreview()
     this.clearFocus()
     this.setTheme(themeIndex(next.theme))
@@ -486,6 +706,10 @@ export class Application {
 
   private async camera() {
     if (this.cameraState !== 'off') { this.stopCamera(); return }
+    if (this.config.studio?.gestures.enabled === false) {
+      this.notify('当前作品已停用手势，仍可通过鼠标、触屏和键盘操作。')
+      return
+    }
     if (!window.isSecureContext) {
       this.notify('请在 HTTPS 或本机预览地址中开启摄像头。')
       return
@@ -504,6 +728,7 @@ export class Application {
       if (token !== this.cameraEpoch) return
       this.tracker ??= new Tracker(this.ui.video, this.ui.debug, this.ui.gesture, this.gestures,
         (frame) => this.gestureFeedback(frame), (message) => this.stopCamera(message))
+      this.tracker.configure(this.config.studio?.gestures)
       const running = await this.tracker.start((step) => { stage = step })
       if (token !== this.cameraEpoch || !running) return
       this.cameraState = 'on'
@@ -521,6 +746,11 @@ export class Application {
   }
 
   private gestureFeedback(frame: GestureFrame) {
+    if (this.managed === 'preview' && performance.now() - this.telemetryAt > 150) {
+      this.telemetryAt = performance.now()
+      window.parent.postMessage({ type: 'studio:detection', pose: frame.pose, pending: frame.pending,
+        hands: frame.hands.length, score: frame.hands[0]?.score ?? null }, location.origin)
+    }
     const active = this.cameraState === 'on' && !this.immersive && !['settings', 'help'].includes(this.panels.kind)
     const inPanel = this.ui.dialog.open
     this.gestureHud.hidden = !active || inPanel
@@ -552,6 +782,11 @@ export class Application {
     if (this.panels.kind === 'settings' || this.panels.kind === 'help') return
     this.wake()
     const action = this.config.gestures[gesture]
+    const egg = !this.state.focus && this.triggerEgg('gesture', gesture)
+    if (this.managed === 'preview' && (egg || action !== 'none')) window.parent.postMessage({
+      type: 'studio:trigger', gesture, action: egg ? '彩蛋' : action,
+    }, location.origin)
+    if (egg) return
     if (gesture === 'pinch' && action === 'confirm' && this.config.gift.trigger === 'pinch' && !this.state.focus) {
       this.openGift()
       return
@@ -614,6 +849,7 @@ export class Application {
     window.clearTimeout(this.idleTimer)
     cancelAnimationFrame(this.raf)
     this.audio.dispose()
+    if (this.letterFont) document.fonts.delete(this.letterFont)
     this.stage.dispose()
   }
 }

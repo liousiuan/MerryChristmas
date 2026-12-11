@@ -84,7 +84,7 @@ export class Album {
 
   private chooseFiles(multiple: boolean) {
     if (this.uploadBusy) return
-    if (multiple && this.photos().length >= MAX_PHOTOS) { this.notify('相册已有 12 张照片，可以替换当前照片。'); return }
+    if (multiple && this.photos().length >= MAX_PHOTOS) { this.notify('相册已达上限，可以替换当前照片。'); return }
     this.input.dataset.mode = multiple ? 'add' : 'replace'
     this.input.dataset.memory = this.focused?.id ?? ''
     this.input.multiple = multiple

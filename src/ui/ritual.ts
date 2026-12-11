@@ -2,18 +2,20 @@ import gestureGuideUrl from '../../output/pdf/星愿手势操作指南.pdf?url&n
 import { mediaUrl } from '../storage/config'
 import type { Personal } from '../storage/config'
 import { html, optionalText } from './dom'
+import { richText } from './rich-text'
 import { icon } from './icons'
 import { closeButton, Panels } from './shell'
 
-export function wishPanel(panel: Panels) {
+export function wishPanel(panel: Panels, config?: Personal) {
+  const copy = config?.studio?.copy
   panel.show('wish', `<section class="panel-card ritual-card wish-card">
     ${closeButton}
     <span class="ritual-mark">${icon('wish', 27)}</span>
-    <h2 tabindex="-1" id="panel-title">把愿望交给星空</h2>
+    <h2 tabindex="-1" id="panel-title">${html(copy?.wishTitle || '把愿望交给星空')}</h2>
     <p>闭上眼睛，许下属于你的圣诞愿望。</p>
     <form id="wish-form">
       <label for="wish-text" class="sr-only">写下愿望</label>
-      <textarea id="wish-text" rows="2" maxlength="500" placeholder="把愿望写在这里，也可以默默许愿。"></textarea>
+      <textarea id="wish-text" rows="2" maxlength="500" placeholder="${html(copy?.wishPrompt || '把愿望写在这里，也可以默默许愿。')}"></textarea>
       <button type="submit" class="primary-button" data-panel-action="release-wish">${icon('star', 16)} 放飞愿望</button>
     </form>
   </section>`)
@@ -21,6 +23,15 @@ export function wishPanel(panel: Panels) {
 
 export function giftPanel(panel: Panels, config: Personal, stage: 'sealed' | 'opening' | 'open') {
   const { gift } = config
+  const copy = config.studio?.copy
+  const letterFont = copy?.fontUrl ? 'StudioLetter, serif' : copy?.font === 'sans' ? 'system-ui, sans-serif'
+    : copy?.font === 'hand' ? 'KaiTi, cursive' : copy?.font === 'serif' ? 'Songti SC, SimSun, serif' : 'inherit'
+  const letter = copy && gift.letter
+    ? `<div class="gift-letter studio-letter" data-letter-decoration="${copy.decoration}"
+        style="font-family:${letterFont};font-size:${copy.size}px;color:${copy.color || 'inherit'};--letter-fade:${copy.fade}s">
+        ${copy.rich ? richText(gift.letter) : html(gift.letter)}
+      </div>`
+    : optionalText(gift.letter, 'gift-letter')
   const video = gift.media && gift.type === 'video' ? `<video class="gift-media" src="${html(mediaUrl(gift.media))}" controls playsinline preload="metadata" aria-label="祝福视频"></video>` : ''
   const image = gift.media && gift.type === 'image' ? `<img class="gift-media" src="${html(mediaUrl(gift.media))}" alt="${html(gift.title)}">` : ''
   panel.show('gift', `<section class="panel-card ritual-card gift-card" data-gift-stage="${stage}">
@@ -30,13 +41,14 @@ export function giftPanel(panel: Panels, config: Personal, stage: 'sealed' | 'op
       <h2 tabindex="-1" id="panel-title">${html(gift.title || '圣诞快乐')}</h2>
       ${optionalText([config.recipient, config.date].filter(Boolean).join(' · '), 'gift-recipient')}
       ${image}${video}
-      ${optionalText(gift.letter, 'gift-letter')}
+      ${letter}
       ${optionalText(config.blessing, 'gift-blessing')}
       ${optionalText(config.sender && `—— ${config.sender}`, 'gift-signature')}
+      ${optionalText(copy?.ending || '', 'gift-ending')}
       <button type="button" class="quiet-button" data-panel-action="close">回到星空</button>
     ` : `
       <h2 tabindex="-1" id="panel-title">${stage === 'sealed' ? '有一份礼物等你' : '星光正在亮起'}</h2>
-      ${stage === 'sealed' ? '<p>拆开丝带，看看里面藏着什么。</p><button type="button" class="primary-button" data-panel-action="unwrap">拉开丝带</button>' : ''}
+      ${stage === 'sealed' ? `<p>${html(copy?.giftHint || '拆开丝带，看看里面藏着什么。')}</p><button type="button" class="primary-button" data-panel-action="unwrap">拉开丝带</button>` : ''}
     `}
   </section>`)
 }

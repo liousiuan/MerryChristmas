@@ -34,6 +34,8 @@ export class AudioMixer {
   private fx?: GainNode
   private bin = new Uint8Array(64)
   private tracks = new Map<ThemeIndex, Track>()
+  private cursors = new Map<ThemeIndex, number>()
+  private clips = new Set<Track>()
   private config: Personal
   private current: ThemeIndex
   private next = 0
@@ -69,6 +71,7 @@ export class AudioMixer {
   }
 
   toggle() {
+    if (this.config.studio?.audio.enabled === false) return false
     this.enabled = !this.enabled
     if (this.enabled) this.unlock()
     this.balance()
@@ -79,6 +82,7 @@ export class AudioMixer {
 
   configure(config: Personal) {
     this.config = config
+    if (config.studio?.audio.enabled === false) this.enabled = false
     this.balance()
   }
 
@@ -95,7 +99,9 @@ export class AudioMixer {
     if (!context || !this.analysed || !this.instruments) return
     for (const index of [0, 1, 2] as const) {
       const target = this.enabled && index === this.current
-      const source = this.config.music[THEMES[index].id]
+      const playlist = this.playlist(index)
+      const selected = playlist[(this.cursors.get(index) ?? 0) % (playlist.length || 1)]
+      const source = selected?.src || this.config.music[THEMES[index].id]
       let track = this.tracks.get(index)
       if (track && track.url !== source) {
         this.releaseTrack(track)
@@ -105,7 +111,6 @@ export class AudioMixer {
       if (target && source && !track) {
         const audio = new Audio()
         audio.preload = 'none'
-        audio.loop = true
         audio.src = mediaUrl(source)
         const gain = context.createGain()
         gain.gain.value = 0
@@ -113,10 +118,21 @@ export class AudioMixer {
         input.connect(gain).connect(this.analysed)
         track = { audio, gain, input, url: source }
         this.tracks.set(index, track)
+        if (selected) audio.onended = () => {
+          if (index !== this.current || !this.enabled || this.tracks.get(index)?.audio !== audio) return
+          const count = this.playlist(index).length
+          const next = (this.cursors.get(index) ?? 0) + 1
+          if (count && (next < count || this.config.studio?.audio.loop)) {
+            this.cursors.set(index, next % count)
+            this.balance()
+          }
+        }
       }
       if (track) {
         clearTimeout(track.timer)
-        track.gain.gain.setTargetAtTime(target ? .78 : 0, context.currentTime, .26)
+        const fade = this.config.studio?.audio.fade ?? .78
+        track.audio.loop = selected?.loop ?? true
+        track.gain.gain.setTargetAtTime(target ? .78 * (selected?.volume ?? 1) : 0, context.currentTime, Math.max(.01, fade / 3))
         if (target) {
           const playing = track
           void track.audio.play().catch(() => {
@@ -126,12 +142,36 @@ export class AudioMixer {
           })
         } else {
           const fading = track
-          track.timer = window.setTimeout(() => fading.audio.pause(), 1000)
+          track.timer = window.setTimeout(() => fading.audio.pause(), Math.max(60, fade * 1400))
         }
       }
       this.instruments[index].gain.setTargetAtTime(target && !track ? 1 : 0, context.currentTime, .26)
     }
     this.master?.gain.setTargetAtTime(this.config.volume * (1 - this.quiet * .65), context.currentTime, .20)
+  }
+
+  private playlist(index: ThemeIndex) {
+    const tracks = this.config.studio?.audio.tracks || []
+    const local = tracks.filter(track => track.enabled && track.scope === THEMES[index].id)
+    return local.length ? local : tracks.filter(track => track.enabled && track.scope === 'global')
+  }
+
+  playClip(source: string, volume = 1) {
+    if (!source) return
+    this.unlock()
+    if (!this.context || !this.fx) return
+    const audio = new Audio(mediaUrl(source))
+    const input = this.context.createMediaElementSource(audio), gain = this.context.createGain()
+    gain.gain.value = volume
+    input.connect(gain).connect(this.fx)
+    const clip = { audio, input, gain, url: source }
+    this.clips.add(clip)
+    const finish = () => {
+      if (!this.clips.delete(clip)) return
+      this.releaseTrack(clip)
+    }
+    audio.onended = finish
+    void audio.play().catch(finish)
   }
 
   private releaseTrack(track: Track) {
@@ -181,6 +221,8 @@ export class AudioMixer {
 
   sound(kind: Sound) {
     if (!this.config.soundEffects) return
+    const replacement = this.config.studio?.audio.tracks.find(track => track.enabled && track.scope === kind)
+    if (replacement) { this.playClip(replacement.src, replacement.volume); return }
     this.unlock()
     const context = this.context
     if (!context || !this.fx) return
@@ -198,7 +240,7 @@ export class AudioMixer {
     }
     if (this.enabled && this.instruments && (!this.tracks.has(this.current) || this.instruments[this.current].gain.value > .1)) this.schedule()
     this.analysed.getByteFrequencyData(this.bin)
-    return clamp(this.bin.subarray(2, 16).reduce((sum, n) => sum + n, 0) / 1400)
+    return clamp(this.bin.subarray(2, 16).reduce((sum, n) => sum + n, 0) / 1400 * (this.config.studio?.audio.react ?? 1))
   }
 
   visibility(hidden: boolean) {
@@ -210,6 +252,8 @@ export class AudioMixer {
     this.dead = true
     this.tracks.forEach(track => this.releaseTrack(track))
     this.tracks.clear()
+    this.clips.forEach(track => this.releaseTrack(track))
+    this.clips.clear()
     void this.context?.close().catch(() => {})
   }
 }

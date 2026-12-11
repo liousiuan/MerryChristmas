@@ -2,7 +2,7 @@ import type { Gesture } from '../storage/config.ts'
 import { clamp } from '../core/math.ts'
 
 export interface Point { x: number; y: number; z: number }
-export interface Hand { points: Point[]; world?: Point[] }
+export interface Hand { points: Point[]; world?: Point[]; score?: number }
 export type Pose = Gesture | 'zoom' | 'idle'
 
 export const POSE_NAMES: Record<Pose, string> = {
@@ -113,6 +113,8 @@ export class HoldFilter {
   private start = 0
   private last = new Map<Pose, number>()
 
+  tuning?: { hold: number; frames: number; cooldown: number }
+
   update(next: Pose, now: number, sensitivity: number): Pose | undefined {
     if (next !== this.candidate) {
       this.candidate = next
@@ -120,16 +122,18 @@ export class HoldFilter {
       this.start = now
     }
     this.count++
-    const delay = next === 'heart' ? 370 - sensitivity * 120
+    const automaticDelay = next === 'heart' ? 370 - sensitivity * 120
       : next === 'open' ? 310 - sensitivity * 105
         : next === 'pinch' ? 94 : next === 'idle' ? 145
           : next === 'zoom' ? 115 : 260 - sensitivity * 95
-    const minimumFrames = next === 'heart' ? 3 : 2
+    const gesture = next !== 'idle' && next !== 'zoom'
+    const delay = (gesture ? this.tuning?.hold : 0) || automaticDelay
+    const minimumFrames = (gesture ? this.tuning?.frames : 0) || (next === 'heart' ? 3 : 2)
     if (next === this.current || this.count < minimumFrames || now - this.start < delay) return
     this.current = next
     if (next === 'idle' || next === 'zoom') return next
     const lastTime = this.last.get(next) ?? -Infinity
-    if (now - lastTime < (next === 'pinch' ? 245 : 450)) return
+    if (now - lastTime < (this.tuning?.cooldown || (next === 'pinch' ? 245 : 450))) return
     this.last.set(next, now)
     return next
   }

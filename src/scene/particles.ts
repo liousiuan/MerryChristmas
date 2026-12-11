@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, Color, Points, ShaderMaterial, Vector3,
+  AdditiveBlending, BufferAttribute, BufferGeometry, Color, Points, ShaderMaterial, TextureLoader, Vector3,
 } from 'three'
 import { randomSource } from '../core/math'
 import type { WorldState } from '../core/state'
@@ -9,7 +9,8 @@ const vertex = /* glsl */`
 attribute vec4 aSeed;
 attribute float aKind;
 uniform vec3 uPalette;
-uniform float uTime, uSpread, uHeart, uSilence, uTurn, uSize, uAspect, uPixels, uMotion, uBeat, uEnergy;
+uniform float uTime, uSpread, uHeart, uSilence, uTurn, uSize, uWidth, uAspect, uPixels, uMotion, uBeat, uEnergy;
+uniform float uPointSize, uTwinkle, uRadius, uVortex;
 varying vec4 vSeed;
 varying vec3 vTheme;
 varying float vKind, vTwinkle, vAngle, vScatter, vHeart, vSilence, vEnergy, vGold, vDepth;
@@ -22,6 +23,7 @@ void main() {
   float time = uTime, seedAngle = rnd.z * TAU;
   float progress = smoothstep(rnd.x * .28, .67 + rnd.x * .325, uSpread);
   vec3 tree = position * uSize;
+  tree.xz = position.xz * uWidth;
   tree.y += ${TRUNK_FLOOR.toFixed(2)} * (1. - uSize);
   tree.xz = rotation(uTurn + .008 * sin(tree.y * 1.2 + time * .7) * uMotion) * tree.xz;
   tree.y += .021 * sin(time * 1.3 + rnd.y * 40.) * uMotion;
@@ -39,12 +41,12 @@ void main() {
 
   float whirl = step(.50, rnd.y);
   float radius = .035 + pow(rnd.x, .86) * mix(width * .67, width * .80, whirl);
-  float swirl = radius * 1.30 + floor(rnd.z * 5.) * TAU / 5. + rnd.w * 1.6 + time * (.25 / (.7 + radius * .36));
+  float swirl = radius * 1.30 + floor(rnd.z * 5.) * TAU / 5. + rnd.w * 1.6 + time * (.25 / (.7 + radius * .36)) * uVortex;
   vec3 oil = vec3(
       mix(width * -.47, width * .49, whirl) + cos(swirl) * radius * 1.28,
       mix(-1.12, 1.48, whirl) + sin(swirl) * radius * .73,
       (rnd.w - .54) * 5.5 + cos(swirl) * .62);
-  vec3 cloud = pink * uPalette.x + ice * uPalette.y + oil * uPalette.z;
+  vec3 cloud = (pink * uPalette.x + ice * uPalette.y + oil * uPalette.z) * uRadius;
   float arc = sin(progress * PI);
   vec3 p = mix(tree, cloud, progress);
   p.xz = rotation(arc * mix(-.55, .7, rnd.w) * uMotion) * p.xz;
@@ -73,10 +75,10 @@ void main() {
   float petals = step(.79, rnd.w) * uPalette.x;
   size *= mix(1.0, 1.8 + progress * 1.45, petals);
   size *= mix(1., .62 + .68 * rnd.z, progress) * (1. + uBeat * .11);
-  gl_PointSize = clamp(size * uPixels * 12.6 / max(4., -view.z), .8, 18. * uPixels);
+  gl_PointSize = clamp(size * uPixels * 12.6 * uPointSize / max(4., -view.z), .8, 18. * uPixels);
   vSeed = rnd;
   vKind = aKind;
-  vTwinkle = .77 + .23 * sin(time * (rnd.w * 2. + .48) + 49. * rnd.y) * uMotion;
+  vTwinkle = .77 + .23 * sin(time * uTwinkle * (rnd.w * 2. + .48) + 49. * rnd.y) * min(uMotion, 1.);
   vec2 spiralVector = vec2(-sin(swirl) * 1.28 - .55 * cos(swirl), cos(swirl) * .73 - .43 * sin(swirl));
   vAngle = mix(seedAngle + time * (.31 + rnd.y * .35), atan(spiralVector.y, spiralVector.x), progress * uPalette.z);
   vTheme = uPalette;
@@ -91,7 +93,9 @@ void main() {
 
 const fragment = /* glsl */`
 uniform vec3 uRibbon;
-uniform float uOverride, uMotion;
+uniform vec3 uTintA, uTintB;
+uniform sampler2D uParticleTexture;
+uniform float uOverride, uMotion, uTint, uLight, uHasTexture;
 varying vec4 vSeed;
 varying vec3 vTheme;
 varying float vKind, vTwinkle, vAngle, vScatter, vHeart, vSilence, vEnergy, vGold, vDepth;
@@ -125,14 +129,20 @@ void main() {
   vec3 oil = mix(vec3(.038,.14,.66), vec3(.10,.64,.88), pow(vSeed.z, 1.5));
   oil = mix(oil, vec3(.94,.53,.12), vGold * .99);
   vec3 foliage = blush * vTheme.x + glacier * vTheme.y + mix(fir, oil, vScatter) * vTheme.z;
+  foliage = mix(foliage, mix(uTintA, uTintB, vSeed.z), uTint);
   vec3 ribbon = vTheme.x * vec3(1., .50, .71) + vTheme.y * vec3(.31, .95, 1.) + vTheme.z * vec3(1., .53, .115);
   ribbon = mix(ribbon, uRibbon, uOverride);
   ribbon = mix(ribbon, vec3(1., .91, .72), pow(vSeed.z, 4.) * .51);
   vec3 color = mix(foliage, ribbon, light * (1. - vScatter * .76));
+  color *= mix(1., uLight, light);
   color = mix(color, mix(vec3(.78,.072,.24), vec3(1.,.55,.46), vSeed.z), vHeart);
   float alpha = mix(.61, .64, light) * mix(1., .52, vScatter) * vTwinkle * vDepth;
   float energy = vEnergy * (1. - .67 * vSilence);
   color *= (1. + bulb * 1.24 * (1. - vScatter)) * (1. + vHeart * .4) * energy;
+  if (uHasTexture > .5) {
+    vec4 texel = texture2D(uParticleTexture, gl_PointCoord);
+    mask *= texel.a * max(.1, max(texel.r, max(texel.g, texel.b)));
+  }
   gl_FragColor = vec4(color, mask * alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -141,14 +151,24 @@ void main() {
 
 export class TreeParticles {
   readonly object: Points<BufferGeometry, ShaderMaterial>
+  private shapeKey = ''
+  private textureUrl = ''
+  private generation = 0
+  private readonly capacity: number
   private uniforms = {
     uPalette: { value: new Vector3() }, uRibbon: { value: new Color() }, uOverride: { value: 0 },
     uTime: { value: 0 }, uSpread: { value: 0 }, uHeart: { value: 0 }, uSilence: { value: 0 },
     uTurn: { value: 0 }, uSize: { value: 1 }, uAspect: { value: 1 }, uPixels: { value: 1 },
     uMotion: { value: 1 }, uBeat: { value: 0 }, uEnergy: { value: 1 },
+    uWidth: { value: 1 }, uPointSize: { value: 1 }, uTwinkle: { value: 1 },
+    uRadius: { value: 1 }, uVortex: { value: 1 }, uLight: { value: 1 },
+    uTintA: { value: new Color() }, uTintB: { value: new Color() }, uTint: { value: 0 },
+    uParticleTexture: { value: null as import('three').Texture | null }, uHasTexture: { value: 0 },
   }
 
   constructor(count: number) {
+    this.capacity = count
+    this.shapeKey = '10:6.35:1'
     const geometry = new BufferGeometry()
     const buffer = treeBuffers(count)
     geometry.setAttribute('position', new BufferAttribute(buffer.position, 3))
@@ -160,6 +180,52 @@ export class TreeParticles {
     }))
     this.object.frustumCulled = false
     this.object.renderOrder = 1
+  }
+
+  shape(layers: number, spirals: number, ribbons: number) {
+    const key = [layers, spirals, ribbons].join(':')
+    if (key === this.shapeKey) return
+    this.shapeKey = key
+    const numbers = treeBuffers(this.capacity, layers, spirals, ribbons)
+    const geometry = this.object.geometry
+    const count = geometry.drawRange.count
+    this.object.geometry = new BufferGeometry()
+    this.object.geometry.setAttribute('position', new BufferAttribute(numbers.position, 3))
+    this.object.geometry.setAttribute('aSeed', new BufferAttribute(numbers.seed, 4))
+    this.object.geometry.setAttribute('aKind', new BufferAttribute(numbers.kind, 1))
+    this.object.geometry.setDrawRange(0, count)
+    geometry.dispose()
+  }
+
+  decorate(values: { width: number; particle: number; twinkle: number; radius: number; vortex: number;
+    light: number; motion: number; start: string; end: string; texture: string }) {
+    const u = this.uniforms
+    u.uWidth.value = values.width
+    u.uPointSize.value = values.particle
+    u.uTwinkle.value = values.twinkle
+    u.uRadius.value = values.radius
+    u.uVortex.value = values.vortex
+    u.uLight.value = values.light
+    u.uMotion.value *= values.motion
+    u.uTint.value = Number(Boolean(values.start || values.end))
+    u.uTintA.value.set(values.start || values.end || '#ffffff')
+    u.uTintB.value.set(values.end || values.start || '#ffffff')
+    if (this.textureUrl === values.texture) return
+    this.textureUrl = values.texture
+    const epoch = ++this.generation
+    u.uHasTexture.value = 0
+    u.uParticleTexture.value?.dispose()
+    u.uParticleTexture.value = null
+    if (values.texture) new TextureLoader().load(values.texture, texture => {
+      if (epoch !== this.generation) { texture.dispose(); return }
+      u.uParticleTexture.value = texture
+      u.uHasTexture.value = 1
+    })
+  }
+
+  disposeTexture() {
+    this.generation++
+    this.uniforms.uParticleTexture.value?.dispose()
   }
 
   configure(count: number, color: string, pixels: number) {
@@ -178,6 +244,7 @@ export class TreeParticles {
     u.uSilence.value = state.quiet
     u.uTurn.value = turn
     u.uSize.value = size
+    u.uWidth.value = size
     u.uAspect.value = aspect
     u.uMotion.value = reduced ? 0 : 1
     u.uBeat.value = beat
@@ -224,7 +291,7 @@ void main() {
 export class AirParticles {
   readonly object: Points<BufferGeometry, ShaderMaterial>
   constructor() {
-    const count = 1050
+    const count = 2100
     const r = randomSource(90128)
     const p = new Float32Array(count * 3), v = new Float32Array(count * 4)
     for (let i = 0; i < count; i++) {
@@ -241,12 +308,13 @@ export class AirParticles {
     this.object.frustumCulled = false
     this.object.renderOrder = 2
   }
-  update(state: WorldState, pixels: number, aspect: number) {
+  update(state: WorldState, pixels: number, aspect: number, density = 1) {
     const u = this.object.material.uniforms
     u.uPalette.value.set(...state.weights)
     u.uPixel.value = pixels
     u.uTime.value = state.time
     u.uAspect.value = aspect
     u.uDim.value = 1 - .66 * state.quiet
+    this.object.geometry.setDrawRange(0, Math.round(1050 * density))
   }
 }

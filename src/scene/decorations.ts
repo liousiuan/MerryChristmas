@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, CylinderGeometry,
+  AdditiveBlending, Box3, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, CylinderGeometry,
   ExtrudeGeometry, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshPhysicalMaterial,
   MeshStandardMaterial, Object3D, OctahedronGeometry, PlaneGeometry, Points, PointsMaterial, ShaderMaterial,
   Shape, SphereGeometry, Sprite, SpriteMaterial, SRGBColorSpace, TorusGeometry, Vector3,
@@ -100,35 +100,36 @@ export class CrownDecorations {
     this.group.add(this.jewel, this.halo, this.flare, this.ornaments)
   }
 
-  update(state: WorldState, turn: number, size: number, reduced: boolean) {
+  update(state: WorldState, turn: number, size: number, reduced: boolean, width = size, starSize = 1, starColor = '', light = 1) {
     const [sakura, aurora, starry] = state.weights
     const show = (1 - smoothstep(.01, .47, state.spread)) * (1 - state.heart)
     this.jewel.visible = this.halo.visible = this.flare.visible = show > .015
     const h = TRUNK_FLOOR + (STAR_HEIGHT - TRUNK_FLOOR) * size
     this.tint.copy(gold).multiplyScalar(starry)
       .add(this.blend.copy(pink).multiplyScalar(sakura)).add(this.blend.copy(ice).multiplyScalar(aurora))
+    if (starColor) this.tint.set(starColor)
     const breath = reduced ? 1 : 1 + .065 * Math.sin(state.time * 2.05)
     const glow = (1 + state.quiet * .65) * breath
     this.jewel.material.color.copy(this.tint)
     this.jewel.material.emissive.copy(this.tint)
-    this.jewel.material.emissiveIntensity = .92 * glow
+    this.jewel.material.emissiveIntensity = .92 * glow * light
     this.jewel.material.opacity = show
     this.jewel.position.set(0, h, 0)
-    this.jewel.scale.setScalar(size * (1 + state.quiet * .13))
+    this.jewel.scale.setScalar(size * starSize * (1 + state.quiet * .13))
     this.jewel.rotation.y = .13 + (reduced ? 0 : Math.sin(turn) * .18)
     this.halo.position.set(0, h, .07)
     this.halo.material.color.copy(this.tint)
-    this.halo.material.opacity = .68 * show * (1 + state.quiet * .28)
-    this.halo.scale.setScalar(size * glow * 2.55)
+    this.halo.material.opacity = .68 * show * (1 + state.quiet * .28) * light
+    this.halo.scale.setScalar(size * starSize * glow * 2.55)
     this.flare.position.set(0, h, .12)
-    this.flare.scale.setScalar(size * glow)
+    this.flare.scale.setScalar(size * starSize * glow)
     this.flare.material.uniforms.uColor.value.copy(this.tint)
     this.flare.material.uniforms.uAlpha.value = show * glow
 
     this.ornaments.visible = show > .04
     if (!this.ornaments.visible) return
     this.ornaments.rotation.y = -turn
-    this.ornaments.scale.setScalar(size)
+    this.ornaments.scale.set(width, size, width)
     this.ornaments.position.y = TRUNK_FLOOR * (1 - size)
     this.dots.visible = aurora < .99
     this.crystals.visible = aurora > .012
@@ -267,6 +268,8 @@ export class Gifts {
   private halo = new Sprite(new SpriteMaterial({ color: '#ffd168', map: glowTexture(), transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false }))
   private keepsake = new Group()
   private kind: Personal['gift']['type'] | null = null
+  private modelUrl = ''
+  private modelEpoch = 0
   private stage = 0
   private isOpen = false
   private burst = new Points(new BufferGeometry(), new PointsMaterial({
@@ -299,14 +302,38 @@ export class Gifts {
     this.burst.visible = false
   }
 
-  setType(type: Personal['gift']['type']) {
-    if (type === this.kind) return
+  setType(type: Personal['gift']['type'], modelUrl = '') {
+    if (type === this.kind && modelUrl === this.modelUrl) return
     this.kind = type
+    this.modelUrl = modelUrl
+    const epoch = ++this.modelEpoch
     this.group.remove(this.keepsake)
     disposeGroup(this.keepsake)
     this.keepsake = buildKeepsake(type)
     this.group.add(this.keepsake)
+    if (!modelUrl) return
+    void import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => {
+      return new GLTFLoader().loadAsync(modelUrl)
+    }).then(({ scene }) => {
+      if (this.modelEpoch !== epoch) { disposeGroup(scene); return }
+      const bounds = new Box3().setFromObject(scene)
+      const dimension = bounds.getSize(new Vector3()).length()
+      if (!Number.isFinite(dimension) || dimension <= 0) { disposeGroup(scene); return }
+      const model = new Group()
+      model.add(scene)
+      const center = bounds.getCenter(new Vector3())
+      scene.position.sub(center)
+      const wrapper = new Group()
+      model.scale.setScalar(.78 / dimension)
+      wrapper.add(model)
+      this.group.remove(this.keepsake)
+      disposeGroup(this.keepsake)
+      this.keepsake = wrapper
+      this.group.add(wrapper)
+    }).catch(() => { /* Keep the built-in gift if the imported model cannot be decoded. */ })
   }
+
+  disposeModel() { this.modelEpoch++ }
 
   open() { this.isOpen = true }
   close() { this.isOpen = false }

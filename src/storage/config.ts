@@ -1,7 +1,9 @@
 import { clamp } from '../core/math.ts'
 import type { ThemeId } from '../core/themes.ts'
+import { defaultLayout, schema, themeKeys } from '../studio/model.ts'
+import type { Control, Layout, ViewerStudio } from '../studio/model.ts'
 
-export const MAX_PHOTOS = 12
+export const MAX_PHOTOS = 60
 export const QUALITY = {
   low: { name: '低', count: 30000, ratio: 1, bloom: false },
   medium: { name: '中', count: 48000, ratio: 1.2, bloom: false },
@@ -20,6 +22,10 @@ export interface Memory {
   place: string
   note: string
   blessing: string
+  onTree?: boolean
+  themes?: ThemeId[]
+  frame?: 'classic' | 'gold' | 'frost' | 'rose'
+  layout?: Layout
 }
 
 export interface Personal {
@@ -51,24 +57,10 @@ export interface Personal {
   reducedMotion: boolean
   cameraPreview: boolean
   gestures: Record<Gesture, GestureAction>
+  studio?: ViewerStudio
 }
 
 export const asset = (path: string) => `${import.meta.env?.BASE_URL ?? './'}${path}`
-
-const winter = [
-  ['雪夜来信', '冬日山间', '那天雪下得很轻。窗里的灯亮着，我们就慢一点走。'],
-  ['两杯热可可', '窗边', '杯沿是甜的，玻璃上起了雾。原来冬天也有温柔的温度。'],
-  ['烛光时分', '餐桌', '所有灯熄掉以后，烛焰把熟悉的房间照得像冬日故事。'],
-  ['踏雪小径', '松树林', '先听见脚下的雪，然后才听见你在身后笑。'],
-  ['把灯串点亮', '门前', '最后一盏灯亮起来，平凡的门口忽然有了节日。'],
-  ['沿街的橱窗', '冬日集市', '逛到了打烊，手里多了一小包糖，心里多了一段路。'],
-  ['寄给冬天', '书桌', '有的话说出口太轻，写下来就能在许多个冬天重读。'],
-  ['粉色的群山', '湖边', '天快黑的时候，最后一束光从山上慢慢走到水面。'],
-  ['初雪的灯', '归途', '路灯下的第一场雪，很小一阵，却记了很久。'],
-  ['等到零点', '壁炉旁', '礼物放在脚边，谁也舍不得拆，因为等待本身就很好。'],
-  ['留一朵给你', '窗台', '花瓣颜色淡下去了，仍然是我们记得的那一束。'],
-  ['看同一轮月亮', '山脊下', '抬头好久，直到冻红了鼻尖，也没有一个人先催着回去。'],
-]
 
 export function memory(src = ''): Memory {
   return { id: globalThis.crypto.randomUUID?.() ?? Math.random().toString(36).slice(2), src, title: '新的回忆', date: '', place: '', note: '', blessing: '' }
@@ -80,7 +72,7 @@ export function defaults(): Personal {
     blessing: '愿你在每个漫长的冬夜，都有一盏为你留着的灯。',
     heartText: '把这一整片星光，送给你。',
     theme: 'starry',
-    photos: winter.map(([title, place, note], i) => ({
+    photos: schema.photos.map(([title, place, note], i) => ({
       id: `winter-${i + 1}`, title, place, note, date: '', blessing: '',
       src: `assets/photos/winter-${String(i + 1).padStart(2, '0')}.webp`,
     })),
@@ -107,9 +99,11 @@ function choice<T extends string>(value: unknown, options: readonly T[], fallbac
 }
 
 const mediaTypes = {
-  image: /^(data:image\/(?:avif|webp|jpe?g|png|gif);base64,|assets\/[^\\%?#:]+\.(?:webp|jpe?g|png|avif|gif)$)/i,
-  video: /^(data:video\/(?:mp4|webm|ogg|quicktime);base64,|assets\/[^\\%?#:]+\.(?:mp4|webm|ogv|mov)$)/i,
-  audio: /^(data:audio\/(?:mpeg|wav|mp3|mp4|aac|x-m4a|ogg|webm|flac|x-wav|x-flac);base64,|assets\/[^\\%?#:]+\.(?:mp3|m4a|aac|ogg|wav|flac|webm)$)/i,
+  image: /^(data:image\/(?:avif|webp|jpe?g|png|gif);base64,|(?:assets\/[^\\%?#:]+|\/api\/media\/[a-z0-9-]+\/[a-z0-9-]+)\.(?:webp|jpe?g|png|avif|gif)$)/i,
+  video: /^(data:video\/(?:mp4|webm|ogg|quicktime);base64,|(?:assets\/[^\\%?#:]+|\/api\/media\/[a-z0-9-]+\/[a-z0-9-]+)\.(?:mp4|webm|ogv|mov)$)/i,
+  audio: /^(data:audio\/(?:mpeg|wav|mp3|mp4|aac|x-m4a|ogg|webm|flac|x-wav|x-flac);base64,|(?:assets\/[^\\%?#:]+|\/api\/media\/[a-z0-9-]+\/[a-z0-9-]+)\.(?:mp3|m4a|aac|ogg|wav|flac|webm)$)/i,
+  font: /^(?:assets\/[^\\%?#:]+|\/api\/media\/[a-z0-9-]+\/[a-z0-9-]+)\.woff2?$/i,
+  model: /^(?:assets\/[^\\%?#:]+|\/api\/media\/[a-z0-9-]+\/[a-z0-9-]+)\.glb$/i,
 }
 export function safeMedia(value: unknown, kind: keyof typeof mediaTypes): string {
   if (typeof value !== 'string' || value.length > 17_000_000 || !mediaTypes[kind].test(value)) return ''
@@ -118,6 +112,90 @@ export function safeMedia(value: unknown, kind: keyof typeof mediaTypes): string
 export const mediaUrl = (src: string) => src.startsWith('assets/') ? asset(src) : src
 
 const actions: GestureAction[] = ['scatter', 'gather', 'theme', 'album', 'confirm', 'wish', 'heart', 'gift', 'none']
+const color = (value: unknown) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : ''
+
+function layout(value: unknown): Layout {
+  const raw = record(value), seed = defaultLayout()
+  return {
+    mode: raw.mode === 'manual' ? 'manual' : 'auto',
+    x: number(raw.x, seed.x, -8, 8), y: number(raw.y, seed.y, -1, 12), z: number(raw.z, seed.z, -8, 8),
+    height: number(raw.height, 0, -3, 3), angle: number(raw.angle, 0, -180, 180),
+    radius: number(raw.radius, 0, -3, 3), rotation: number(raw.rotation, 0, -180, 180),
+    scale: number(raw.scale, 1, .35, 2.5), amplitude: number(raw.amplitude, 1, 0, 3),
+  }
+}
+
+function studioOptions(raw: unknown): ViewerStudio | undefined {
+  if (!raw || typeof raw !== 'object') return
+  const value = record(raw), rawThemes = record(value.themes), copy = record(value.copy)
+  const audio = record(value.audio), gestures = record(value.gestures)
+  const themes = Object.fromEntries(themeKeys.map(key => {
+    const theme = record(rawThemes[key]), params: ViewerStudio['themes'][ThemeId]['params'] = {}
+    const rawParams = record(theme.params)
+    for (const [name, rule] of Object.entries(schema.rules)) {
+      const current = rawParams[name]
+      if (current === undefined) continue
+      params[name as Control] = typeof rule.default === 'boolean' ? bool(current, rule.default)
+        : typeof rule.default === 'string' ? color(current)
+          : number(current, rule.default, rule.min, rule.max)
+    }
+    return [key, { params, background: safeMedia(theme.background, 'image'), texture: safeMedia(theme.texture, 'image') }]
+  })) as ViewerStudio['themes']
+  const copyText = Object.fromEntries(Object.entries(schema.copy)
+    .map(([key, fallback]) => [key, str(copy[key], fallback, 6000)])) as typeof schema.copy
+  const tracks = Array.isArray(audio.tracks) ? audio.tracks.slice(0, 100).flatMap(item => {
+    const track = record(item), src = safeMedia(track.src, 'audio')
+    if (!src) return []
+    return [{
+      id: str(track.id, '', 64), src, title: str(track.title, ''),
+      scope: choice(track.scope, ['global', 'sakura', 'aurora', 'starry', 'scatter', 'gather', 'theme',
+        'album', 'meteor', 'gift', 'heart'], 'global'),
+      enabled: bool(track.enabled, true), loop: bool(track.loop, false), volume: number(track.volume, 1, 0, 1),
+    }]
+  }) : []
+  const gifts = Array.isArray(value.gifts) ? value.gifts.slice(0, 24).map(item => {
+    const gift = record(item)
+    return {
+      id: str(gift.id, '', 64), title: str(gift.title, copyText.giftTitle),
+      kind: choice(gift.kind, ['box', 'heart', 'meteor', 'letter', 'album', 'video', 'model'], 'box'),
+      model: choice(gift.model, ['ring', 'crystal', 'globe', 'necklace', 'letter'], 'globe'),
+      enabled: bool(gift.enabled, true),
+      trigger: choice(gift.trigger, ['manual', 'heart', 'wish', 'gesture', 'keyboard', 'photo'], 'manual'),
+      gesture: choice(gift.gesture, ['open', 'fist', 'rock', 'point', 'pinch', 'thumb', 'heart'], 'pinch'),
+      shortcut: str(gift.shortcut, '', 1), condition: choice(gift.condition, ['none', 'wish', 'heart', 'album'], 'none'),
+      limit: Math.round(number(gift.limit, 0, 0, 30)), duration: number(gift.duration, 0, 0, 60),
+      text: str(gift.text, '', 6000), image: safeMedia(gift.image, 'image'), audio: safeMedia(gift.audio, 'audio'),
+      video: safeMedia(gift.video, 'video'), modelUrl: safeMedia(gift.modelUrl, 'model'),
+      after: choice(gift.after, ['stay', 'tree', 'scatter'], 'stay'),
+      timeline: Array.isArray(gift.timeline) ? gift.timeline.slice(0, 24).map(cue => {
+        const entry = record(cue)
+        return { at: number(entry.at, 0, 0, 60), text: str(entry.text, '', 160),
+          kind: choice(entry.kind, ['text', 'music', 'camera', 'heart', 'meteor', 'tree', 'scatter'], 'text'),
+          zoom: number(entry.zoom, 0, -.5, .5) }
+      }) : [],
+    }
+  }) : []
+  return {
+    release: str(value.release, '', 40), themes, gifts,
+    audio: { tracks, volume: number(audio.volume, .36, 0, 1), enabled: bool(audio.enabled, true),
+      effects: bool(audio.effects, true), fade: number(audio.fade, .4, 0, 4),
+      react: number(audio.react, 1, 0, 2), loop: bool(audio.loop, true) },
+    copy: { ...copyText, font: choice(copy.font, ['scene', 'serif', 'sans', 'hand'], 'scene'),
+      fontUrl: safeMedia(copy.fontUrl, 'font'), size: number(copy.size, 16, 12, 36), color: color(copy.color),
+      typing: number(copy.typing, 0, 0, 150), fade: number(copy.fade, .35, 0, 5),
+      showAt: choice(copy.showAt, ['open', 'afterHeart', 'concept'], 'open'), autoScroll: bool(copy.autoScroll, false),
+      decoration: choice(copy.decoration, ['none', 'snow', 'stars'], 'none'), rich: bool(copy.rich, false) },
+    gestures: { enabled: bool(gestures.enabled, true), sensitivity: number(gestures.sensitivity, .55, 0, 1),
+      confidence: number(gestures.confidence, .53, .25, .95), frames: Math.round(number(gestures.frames, 0, 0, 20)),
+      cooldown: number(gestures.cooldown, 0, 0, 5000), hold: number(gestures.hold, 0, 0, 2500),
+      mirror: bool(gestures.mirror, true), twoHands: bool(gestures.twoHands, true) },
+  }
+}
+
+export function themeNumber(config: Personal, theme: ThemeId, control: Control, fallback: number) {
+  const value = config.studio?.themes[theme].params[control]
+  return typeof value === 'number' ? value : fallback
+}
 
 export function normalize(raw: unknown): Personal {
   const seed = defaults()
@@ -137,10 +215,16 @@ export function normalize(raw: unknown): Personal {
     return [{
       id, src, title: str(photo.title, '新的回忆'), date: str(photo.date, '', 30), place: str(photo.place, ''),
       note: str(photo.note, '', 1200), blessing: str(photo.blessing, '', 500),
+      ...(photo.onTree === undefined ? {} : { onTree: bool(photo.onTree, true) }),
+      ...(Array.isArray(photo.themes) ? { themes: themeKeys.filter(key => (photo.themes as unknown[]).includes(key)) } : {}),
+      ...(photo.frame ? { frame: choice(photo.frame, ['classic', 'gold', 'frost', 'rose'], 'classic') } : {}),
+      ...(photo.layout ? { layout: layout(photo.layout) } : {}),
     }]
   }) : seed.photos
+  const studio = studioOptions(value.studio)
   return {
     version: 1, photos,
+    ...(studio ? { studio } : {}),
     recipient: str(value.recipient, seed.recipient), sender: str(value.sender, seed.sender),
     blessing: str(value.blessing, seed.blessing, 600), heartText: str(value.heartText, seed.heartText, 500),
     date: str(value.date, '', 30), theme: choice(value.theme, ['starry', 'sakura', 'aurora'], seed.theme),

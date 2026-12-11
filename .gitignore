@@ -1,5 +1,10 @@
 node_modules/
 dist/
+dist-studio/
+.studio-venv/
+__pycache__/
+/.env
+/storage/
 playwright-report/
 test-results/
 .qa-local/

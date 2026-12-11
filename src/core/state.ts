@@ -20,6 +20,7 @@ export class WorldState {
   gift = 0
   time = 0
   age = 0
+  timing = { gather: 1, scatter: 1, theme: 1, damping: 1, motion: 1 }
 
   constructor(theme: ThemeIndex) {
     this.theme = this.nextTheme = theme
@@ -47,23 +48,24 @@ export class WorldState {
   tick(dt: number, speed: number, reduced: boolean) {
     this.age += dt
     const step = dt * speed * (reduced ? 1.55 : 1)
-    if (!reduced) this.time += dt * speed
+    if (!reduced) this.time += dt * speed * this.timing.motion
     const ritual = this.focus === 'WISH' || this.focus === 'GIFT'
     const desiredSpread = this.wantsScatter && !ritual && this.focus !== 'HEART' ? 1 : 0
     const changing = this.phase === 'expand' || this.phase === 'paint'
-    this.spreadSpring.step(changing ? (reduced ? .65 : 1) : desiredSpread, 5.1, step)
+    const span = changing ? this.timing.theme : desiredSpread ? this.timing.scatter : this.timing.gather
+    this.spreadSpring.step(changing ? (reduced ? .65 : 1) : desiredSpread, 5.1 * this.timing.damping, step / span)
     this.heartSpring.step(this.focus === 'HEART' ? 1 : 0, 3.4, step)
     this.quiet = damp(this.quiet, this.focus === 'WISH' ? 1 : 0, 2.9, step)
     this.album = damp(this.album, this.focus === 'ALBUM' ? 1 : 0, 5, step)
     this.gift = damp(this.gift, this.focus === 'GIFT' ? 1 : 0, 2.7, step)
-    this.phaseTime += step
+    this.phaseTime += step / this.timing.theme
     if (this.phase === 'expand' && this.phaseTime > 0.59) {
       this.phase = 'paint'
       this.phaseTime = 0
     }
     if (this.phase === 'paint') {
       for (let i = 0; i < 3; i++) {
-        this.weights[i] = damp(this.weights[i], i === this.nextTheme ? 1 : 0, 6, step)
+        this.weights[i] = damp(this.weights[i], i === this.nextTheme ? 1 : 0, 6, step / this.timing.theme)
       }
       if (this.phaseTime > 0.94) {
         this.theme = this.nextTheme

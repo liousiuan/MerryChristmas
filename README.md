@@ -2,7 +2,7 @@
 
 一份可以亲手拆开的数字圣诞礼物。
 
-[在线体验](https://liusiyuan586-hue.github.io/MerryChritmas/) · [手势图解 PDF](output/pdf/星愿手势操作指南.pdf) · [运行截图](docs/screenshots/)
+[在线体验](https://liousiuan.github.io/MerryChristmas/) · [手势图解 PDF](output/pdf/星愿手势操作指南.pdf) · [运行截图](docs/screenshots/)
 
 ![星月夜的实际运行画面](docs/screenshots/01-starry.jpg)
 
@@ -82,8 +82,8 @@
 使用 Node.js 22.18+ 或更新的 LTS 版本。
 
 ```bash
-git clone https://github.com/liusiyuan586-hue/MerryChritmas.git
-cd MerryChritmas
+git clone https://github.com/liousiuan/MerryChristmas.git
+cd MerryChristmas
 npm ci
 npm run dev
 ```
@@ -103,9 +103,9 @@ npm run test:e2e
 
 ## GitHub Pages
 
-`main` 分支上的提交会触发 [发布工作流](.github/workflows/pages.yml)。工作流安装锁定的依赖、运行逻辑测试并构建 Vite 项目，把 `dist/` 发布到 GitHub Pages。Vite 使用相对资源路径，使场景图、模型和手势运行时能从 `/MerryChritmas/` 子目录加载。
+`main` 分支上的提交会触发 [发布工作流](.github/workflows/pages.yml)。工作流安装锁定的依赖、运行逻辑测试并构建 Vite 项目，把 `dist/` 发布到 GitHub Pages。Vite 使用相对资源路径，使场景图、模型和手势运行时能从 `/MerryChristmas/` 子目录加载。
 
-发布版包含示例照片与祝福。访客在界面里上传的照片和修改的设置保存在各自的浏览器。 [部署记录](https://github.com/liusiyuan586-hue/MerryChritmas/actions/workflows/pages.yml)
+发布版包含示例照片与祝福。访客在界面里上传的照片和修改的设置保存在各自的浏览器。 [部署记录](https://github.com/liousiuan/MerryChristmas/actions/workflows/pages.yml)
 
 - [静态部署指南](docs/部署指南.md)
 - [素材来源与授权](docs/资源说明.md)

@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from .auth import Admin
-from .config import BACKUP_LIMIT, MEDIA, MEDIA_LIMIT, MIB, SCHEMA, TEMP, VIEWER
+from .config import BACKUP_LIMIT, DISK_LIMIT, MEDIA, MEDIA_LIMIT, MIB, SCHEMA, TEMP, VIEWER
 from .database import (
     Asset, DB, Draft, PARTS, Project, Release, live_release, read_draft,
     save_draft, studio_settings, timestamp, write,
@@ -159,6 +159,8 @@ def import_backup(db, upload):
                     raise HTTPException(422, "备份缺少必要的系统示例。")
                 if set(entries) != {"manifest.json", *(asset.member for asset in manifest.assets if not asset.builtin)}:
                     raise HTTPException(422, "媒体文件与备份清单不一致。")
+                if sum(asset.size for asset in manifest.assets if not asset.builtin) > DISK_LIMIT:
+                    raise HTTPException(413, f"备份中的原始素材超过本站的 {DISK_LIMIT // MIB} MiB 配额。")
                 staged = []
                 for saved in manifest.assets:
                     if saved.builtin:

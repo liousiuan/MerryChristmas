@@ -33,7 +33,9 @@ jobs:
       - name: Run logic tests
         run: npm test
       - name: Build
-        run: npm run build
+        env:
+          VITE_STUDIO_PUBLIC_URL: ${{ vars.STUDIO_PUBLIC_URL }}
+        run: npm run build -- --mode pages
       - name: Upload site
         uses: actions/upload-pages-artifact@v4
         with:

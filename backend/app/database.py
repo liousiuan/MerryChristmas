@@ -218,8 +218,8 @@ def last_release(db: Session, project_id: int) -> Release | None:
     return db.scalar(select(Release).where(Release.project_id == project_id).order_by(Release.number.desc()).limit(1))
 
 
-def live_release(db: Session) -> Release:
-    release = db.get(Release, studio_settings(db).published_release_id)
+def live_release(db: Session, settings: Settings | None = None) -> Release:
+    release = db.get(Release, (settings or studio_settings(db)).published_release_id)
     if release is None:
         raise RuntimeError("The initial release is missing")
     return release

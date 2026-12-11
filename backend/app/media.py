@@ -179,7 +179,7 @@ def store_upload(db: Session, upload: UploadFile, kind: str, category: str):
         staging = Path(temp) / "asset"
         staging.mkdir()
         incoming = staging / "incoming"
-        size, digest = copy_limited(upload.file, incoming, MEDIA_LIMIT[kind])
+        size, digest = copy_limited(upload.file, incoming, min(MEDIA_LIMIT[kind], DISK_LIMIT))
         extension, mime, width, height = inspect_file(incoming, kind, name, staging)
         incoming.rename(staging / f"original.{extension}")
         slot = uuid4().hex
@@ -192,7 +192,7 @@ def store_upload(db: Session, upload: UploadFile, kind: str, category: str):
                     return existing, True
                 used = db.scalar(select(func.coalesce(func.sum(Asset.size), 0)).where(Asset.builtin == ""))
                 if used + size > DISK_LIMIT:
-                    raise HTTPException(413, "资源库已达到 2 GB 上限，请先清理未引用的资源。")
+                    raise HTTPException(413, f"原始素材总量超过 {DISK_LIMIT // MIB} MiB，请先清理未引用的资源。")
                 asset = Asset(id=uuid4().hex, kind=kind, name=name, category=display_name(category, ""),
                               mime=mime, extension=extension, size=size, width=width, height=height,
                               sha256=digest, slot=slot)

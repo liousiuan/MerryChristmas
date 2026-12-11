@@ -10,8 +10,8 @@ from starlette.datastructures import Headers
 
 from . import admin, archive, auth
 from .auth import Admin, can_visit, require_visitor, session_valid
-from .config import BACKUP_LIMIT, MEDIA_LIMIT, MIB, STUDIO
-from .database import Asset, DB, initialize, live_release, read_draft, studio_settings
+from .config import BACKUP_LIMIT, DISK_LIMIT, MEDIA_LIMIT, MIB, PAGES_ORIGIN, SECURE_COOKIES, STUDIO
+from .database import Asset, DB, Release, initialize, live_release, read_draft, studio_settings
 from .media import IMAGE_KINDS, inside, prepare_media, referenced, variant
 from .schemas import Content
 from .viewer import media_endpoint, viewer_document
@@ -37,12 +37,13 @@ class RequestGuard:
         path = scope["path"]
         headers = Headers(scope=scope)
         limit = (BACKUP_LIMIT + MIB if path == "/api/admin/backup/restore"
-                 else max(MEDIA_LIMIT.values()) + MIB if path == "/api/admin/assets"
+                 else min(max(MEDIA_LIMIT.values()), DISK_LIMIT) + MIB if path == "/api/admin/assets"
                  else 2 * MIB)
         if scope["method"] in {"POST", "PUT", "PATCH", "DELETE"}:
             origin = headers.get("origin")
+            expected_scheme = "https" if SECURE_COOKIES else scope["scheme"]
             if (headers.get("sec-fetch-site") == "cross-site" or origin
-                    and (urlsplit(origin).scheme != scope["scheme"]
+                    and (urlsplit(origin).scheme != expected_scheme
                          or urlsplit(origin).netloc.casefold() != headers.get("host", "").casefold())):
                 await JSONResponse({"detail": "只允许从本站提交操作。"}, status_code=403)(scope, receive, send)
                 return
@@ -71,6 +72,10 @@ class RequestGuard:
                 ]
                 if path.startswith("/api/"):
                     message["headers"].append((b"cache-control", b"private, no-store"))
+                if PAGES_ORIGIN and path.startswith("/api/pages/") and scope["method"] in {"GET", "HEAD"}:
+                    message["headers"].append((b"vary", b"Origin"))
+                    if headers.get("origin") == PAGES_ORIGIN:
+                        message["headers"].append((b"access-control-allow-origin", PAGES_ORIGIN.encode("ascii")))
             await send(message)
 
         await self.app(scope, bounded_receive, safe_send)
@@ -98,13 +103,41 @@ def viewer_assets(db: DB, content: Content):
     return {asset.id: asset for asset in db.scalars(select(Asset).where(Asset.id.in_(ids)))}
 
 
+def published_document(db: DB, release: Release, resolve=media_endpoint):
+    content = Content.model_validate(release.data)
+    return viewer_document(content, viewer_assets(db, content), resolve, f"{release.project_id}.{release.number}")
+
+
+def pages_release(db: DB):
+    if not PAGES_ORIGIN:
+        raise HTTPException(404, "尚未启用 GitHub Pages 同步。")
+    settings = studio_settings(db)
+    if settings.visitor_password_hash:
+        raise HTTPException(401, "此作品需要访问密码。")
+    return live_release(db, settings)
+
+
+def pages_media_url(asset: Asset, name: str):
+    return f"/api/pages/media/{asset.id}/{name}"
+
+
+@app.get("/healthz")
+def healthy(db: DB):
+    if not all((STUDIO / document).is_file() for document in ("index.html", "studio.html")):
+        raise HTTPException(503, "展示与后台尚未构建。")
+    live_release(db)
+    return {"ok": True}
+
+
 @app.get("/api/public/config")
 def public_config(request: Request, db: DB):
     require_visitor(request, db)
-    release = live_release(db)
-    content = Content.model_validate(release.data)
-    return viewer_document(content, viewer_assets(db, content), media_endpoint,
-                           f"{release.project_id}.{release.number}")[0]
+    return published_document(db, live_release(db))[0]
+
+
+@app.get("/api/pages/config")
+def pages_config(db: DB):
+    return published_document(db, pages_release(db), pages_media_url)[0]
 
 
 @app.get("/api/preview/config")
@@ -114,15 +147,7 @@ def preview_config(db: DB, _admin: Admin):
     return viewer_document(content, assets, media_endpoint)[0]
 
 
-@app.get("/api/media/{identifier}/{name}")
-def serve_media(identifier: str, name: str, request: Request, db: DB):
-    asset = db.get(Asset, identifier)
-    if not session_valid(request, db, "admin"):
-        require_visitor(request, db)
-        content = Content.model_validate(live_release(db).data)
-        _, allowed = viewer_document(content, viewer_assets(db, content), media_endpoint)
-        if name not in allowed.get(identifier, set()):
-            raise HTTPException(404, "找不到该资源。")
+def media_file(asset: Asset | None, name: str):
     if asset is None:
         raise HTTPException(404, "找不到该资源。")
     file = variant(asset, name)
@@ -130,6 +155,24 @@ def serve_media(identifier: str, name: str, request: Request, db: DB):
         raise HTTPException(404, "媒体文件不存在。")
     mime = "image/webp" if asset.kind in IMAGE_KINDS and not name.startswith("original.") else asset.mime
     return FileResponse(file, media_type=mime)
+
+
+@app.get("/api/media/{identifier}/{name}")
+def serve_media(identifier: str, name: str, request: Request, db: DB):
+    if not session_valid(request, db, "admin"):
+        require_visitor(request, db)
+        _, allowed = published_document(db, live_release(db))
+        if name not in allowed.get(identifier, set()):
+            raise HTTPException(404, "找不到该资源。")
+    return media_file(db.get(Asset, identifier), name)
+
+
+@app.api_route("/api/pages/media/{identifier}/{name}", methods=["GET", "HEAD"])
+def pages_media(identifier: str, name: str, db: DB):
+    _, allowed = published_document(db, pages_release(db))
+    if name not in allowed.get(identifier, set()):
+        raise HTTPException(404, "找不到该资源。")
+    return media_file(db.get(Asset, identifier), name)
 
 
 def html(file: str, studio_mode: str = ""):

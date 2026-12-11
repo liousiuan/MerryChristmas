@@ -139,7 +139,7 @@ npm run test:e2e
 
 `main` 分支上的提交会触发 [发布工作流](.github/workflows/pages.yml)。工作流安装锁定的依赖、运行逻辑测试并构建 Vite 项目，把 `dist/` 发布到 GitHub Pages。Vite 使用相对资源路径，使场景图、模型和手势运行时能从 `/MerryChristmas/` 子目录加载。
 
-GitHub Pages 工作流发布仓库的静态展示构建。将 Studio 制作的个性化版本部署到静态托管时，请在后台导出正式版本 ZIP 并上传解压内容。需要管理入口、数据库和访问密码的站点运行 FastAPI 服务。
+设置 GitHub Actions 变量 `STUDIO_PUBLIC_URL` 后，Pages 每次打开都会读取 Studio 当前正式发布版本。保存草稿只影响后台和草稿预览。开启访客密码时，Pages 引导访客到 Studio 验证密码。也可以从 Studio 导出独立的静态展示 ZIP。 [Studio 部署与同步说明](docs/部署指南.md#christmas-studio-上线与-pages-同步)
 
 发布版包含示例照片与祝福。访客在界面里上传的照片和修改的设置保存在各自的浏览器。 [部署记录](https://github.com/liousiuan/MerryChristmas/actions/workflows/pages.yml)
 

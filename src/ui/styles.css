@@ -762,6 +762,7 @@ input[type="color"] { padding: 2px; background: #111d33; height: 33px; width: 52
 [data-motion="reduced"] .heart-note { animation: panel-backdrop .35s both; }
 [data-motion="reduced"] .wish-trail { animation: panel-backdrop 1.6s alternate both; }
 .startup-error { margin: 15vh auto; max-width: 34rem; padding: 24px; text-align: center; color: #fff1d4; }
+.startup-error a { color: inherit; }
 [data-mirror="false"] .camera-panel video { transform: none; scale: 1; }
 .studio-letter { animation: studio-letter-in var(--letter-fade, .35s) ease both; }
 .studio-letter[data-letter-decoration="snow"] { background-image: radial-gradient(circle, #f9f0e878 1px, transparent 1.5px); background-size: 24px 29px; }

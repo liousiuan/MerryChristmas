@@ -110,6 +110,7 @@ export class AudioMixer {
       }
       if (target && source && !track) {
         const audio = new Audio()
+        audio.crossOrigin = 'anonymous'
         audio.preload = 'none'
         audio.src = mediaUrl(source)
         const gain = context.createGain()
@@ -160,7 +161,9 @@ export class AudioMixer {
     if (!source) return
     this.unlock()
     if (!this.context || !this.fx) return
-    const audio = new Audio(mediaUrl(source))
+    const audio = new Audio()
+    audio.crossOrigin = 'anonymous'
+    audio.src = mediaUrl(source)
     const input = this.context.createMediaElementSource(audio), gain = this.context.createGain()
     gain.gain.value = volume
     input.connect(gain).connect(this.fx)

@@ -26,6 +26,7 @@ function paperTexture(entry: Memory) {
   const texture = new CanvasTexture(canvas)
   texture.colorSpace = SRGBColorSpace
   const photo = new Image()
+  photo.crossOrigin = 'anonymous'
   let disposed = false
   photo.onload = () => {
     if (disposed) return

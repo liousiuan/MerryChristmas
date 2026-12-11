@@ -33,6 +33,7 @@ export class CanvasStage implements Stage {
   memories(entries: Memory[]) {
     this.remembered = entries.map(({ id, src, layout }) => {
       const photo = new Image()
+      photo.crossOrigin = 'anonymous'
       photo.src = mediaUrl(src)
       return { id, photo, rect: new DOMRect(), offset: [0, 0], layout }
     })

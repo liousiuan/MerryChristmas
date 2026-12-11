@@ -62,6 +62,9 @@ export interface Personal {
 
 export const asset = (path: string) => `${import.meta.env?.BASE_URL ?? './'}${path}`
 
+export const studioPagesUrl = import.meta.env?.MODE === 'pages'
+  ? String(import.meta.env.VITE_STUDIO_PUBLIC_URL || '').trim() : ''
+
 export function memory(src = ''): Memory {
   return { id: globalThis.crypto.randomUUID?.() ?? Math.random().toString(36).slice(2), src, title: '新的回忆', date: '', place: '', note: '', blessing: '' }
 }
@@ -99,17 +102,20 @@ function choice<T extends string>(value: unknown, options: readonly T[], fallbac
 }
 
 const mediaTypes = {
-  image: /^(data:image\/(?:avif|webp|jpe?g|png|gif);base64,|(?:assets\/[^\\%?#:]+|\/api\/media\/[a-z0-9-]+\/[a-z0-9-]+)\.(?:webp|jpe?g|png|avif|gif)$)/i,
-  video: /^(data:video\/(?:mp4|webm|ogg|quicktime);base64,|(?:assets\/[^\\%?#:]+|\/api\/media\/[a-z0-9-]+\/[a-z0-9-]+)\.(?:mp4|webm|ogv|mov)$)/i,
-  audio: /^(data:audio\/(?:mpeg|wav|mp3|mp4|aac|x-m4a|ogg|webm|flac|x-wav|x-flac);base64,|(?:assets\/[^\\%?#:]+|\/api\/media\/[a-z0-9-]+\/[a-z0-9-]+)\.(?:mp3|m4a|aac|ogg|wav|flac|webm)$)/i,
-  font: /^(?:assets\/[^\\%?#:]+|\/api\/media\/[a-z0-9-]+\/[a-z0-9-]+)\.woff2?$/i,
-  model: /^(?:assets\/[^\\%?#:]+|\/api\/media\/[a-z0-9-]+\/[a-z0-9-]+)\.glb$/i,
+  image: /^(data:image\/(?:avif|webp|jpe?g|png|gif);base64,|(?:assets\/[^\\%?#:]+|\/api\/(?:pages\/)?media\/[a-z0-9-]+\/[a-z0-9-]+)\.(?:webp|jpe?g|png|avif|gif)$)/i,
+  video: /^(data:video\/(?:mp4|webm|ogg|quicktime);base64,|(?:assets\/[^\\%?#:]+|\/api\/(?:pages\/)?media\/[a-z0-9-]+\/[a-z0-9-]+)\.(?:mp4|webm|ogv|mov)$)/i,
+  audio: /^(data:audio\/(?:mpeg|wav|mp3|mp4|aac|x-m4a|ogg|webm|flac|x-wav|x-flac);base64,|(?:assets\/[^\\%?#:]+|\/api\/(?:pages\/)?media\/[a-z0-9-]+\/[a-z0-9-]+)\.(?:mp3|m4a|aac|ogg|wav|flac|webm)$)/i,
+  font: /^(?:assets\/[^\\%?#:]+|\/api\/(?:pages\/)?media\/[a-z0-9-]+\/[a-z0-9-]+)\.woff2?$/i,
+  model: /^(?:assets\/[^\\%?#:]+|\/api\/(?:pages\/)?media\/[a-z0-9-]+\/[a-z0-9-]+)\.glb$/i,
 }
 export function safeMedia(value: unknown, kind: keyof typeof mediaTypes): string {
   if (typeof value !== 'string' || value.length > 17_000_000 || !mediaTypes[kind].test(value)) return ''
   return value.startsWith('assets/') && (value.split('/').includes('..') || /[\u0000-\u001f]/.test(value)) ? '' : value
 }
-export const mediaUrl = (src: string) => src.startsWith('assets/') ? asset(src) : src
+export function mediaUrl(src: string) {
+  if (studioPagesUrl && src.startsWith('/api/pages/media/')) return new URL(src, studioPagesUrl).href
+  return src.startsWith('assets/') ? asset(src) : src
+}
 
 const actions: GestureAction[] = ['scatter', 'gather', 'theme', 'album', 'confirm', 'wish', 'heart', 'gift', 'none']
 const color = (value: unknown) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : ''

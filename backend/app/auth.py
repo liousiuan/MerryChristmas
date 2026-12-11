@@ -13,6 +13,7 @@ from pydantic import Field
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
+from .config import SECURE_COOKIES
 from .database import Administrator, DB, LoginRate, LoginSession, studio_settings, write
 from .schemas import StudioModel
 
@@ -87,7 +88,7 @@ def issue_session(request: Request, response: Response, db: Session, kind: str):
     db.add(LoginSession(token_hash=digest(token), kind=kind, expires_at=now + AUTH_TTL))
     response.set_cookie(ADMIN_COOKIE if kind == "admin" else VISITOR_COOKIE, token,
                         max_age=AUTH_TTL, httponly=True, samesite="lax",
-                        secure=request.url.scheme == "https" or os.environ.get("STUDIO_SECURE_COOKIES") == "1")
+                        secure=request.url.scheme == "https" or SECURE_COOKIES)
 
 
 def consume_attempt(db: Session, request: Request, kind: str):
@@ -109,6 +110,8 @@ def setup_allowed(request: Request, token: str):
     configured = os.environ.get("STUDIO_SETUP_TOKEN", "")
     if configured:
         return hmac.compare_digest(configured.encode(), token.encode())
+    if SECURE_COOKIES:
+        return False
     try:
         return (bool(request.client) and ipaddress.ip_address(request.client.host).is_loopback
                 and request.url.hostname in {"localhost", "127.0.0.1", "::1"})
